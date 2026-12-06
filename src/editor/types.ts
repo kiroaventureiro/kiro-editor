@@ -25,6 +25,8 @@ export interface Clip {
   text?: string;
   x?: number;
   y?: number;
+  /** Enquadramento dentro do quadro do projeto: "conter" (padrão, sem cortar) ou "preencher" (cobre o quadro, cortando as bordas). Fase 1. */
+  fit?: "conter" | "preencher";
   scale?: number;
   rotation?: number;
   opacity?: number;

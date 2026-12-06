@@ -210,7 +210,12 @@ export class Composition {
                 ? source.videoHeight
                 : source.naturalHeight;
             if (sw && sh) {
-              const fit = Math.min(w / sw, h / sh);
+              // Fase 1: "preencher" cobre o quadro (corta as bordas); o
+              // padrão "conter" mostra a mídia inteira, com barras.
+              const fit =
+                c.fit === "preencher"
+                  ? Math.max(w / sw, h / sh)
+                  : Math.min(w / sw, h / sh);
               ctx.drawImage(
                 source,
                 (-sw * fit) / 2,
@@ -266,6 +271,8 @@ export async function renderVideo(
   resolution: number,
   signal: AbortSignal,
   onProgress: (p: number) => void,
+  /** Bitrate do preset de exportação (Fase 1: o preset é real, não só um rótulo). */
+  bitrate?: { videoBitsPerSecond?: number; audioBitsPerSecond?: number },
 ) {
   const format = recordingFormat();
   if (!format)
@@ -294,8 +301,10 @@ export async function renderVideo(
     audio.forEach((track) => stream!.addTrack(track));
     recorder = new MediaRecorder(stream, {
       mimeType: format.mime,
-      videoBitsPerSecond: resolution === 1080 ? 8_000_000 : 4_000_000,
-      audioBitsPerSecond: 192000,
+      videoBitsPerSecond:
+        bitrate?.videoBitsPerSecond ??
+        (resolution === 1080 ? 8_000_000 : 4_000_000),
+      audioBitsPerSecond: bitrate?.audioBitsPerSecond ?? 192000,
     });
     const chunks: Blob[] = [];
     await new Promise<void>((resolve, reject) => {

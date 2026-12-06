@@ -1,38 +1,63 @@
+/**
+ * KIRO Editor — Fase 1: o fluxo guiado por sessões.
+ *
+ * Layout: topo (projeto, episódio, formato, Biblioteca, Exportar) →
+ * barra de sessões (sempre visível) → canvas + painel da sessão →
+ * timeline gerada embaixo (visão, não fonte).
+ *
+ * A história continua sendo a fonte da verdade (Fase 0): importar e
+ * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
+ * timeline escrevem de volta nos beats; a Biblioteca vive num drawer
+ * sobre o painel da sessão.
+ */
 import {
   Download,
   FolderOpen,
   Save,
   Plus,
-  Type,
-  Captions,
   Film,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
-import Inspector from "./components/Inspector";
+import ClipAdjustments from "./components/ClipAdjustments";
 import Timeline from "./components/Timeline";
-import SessionsPanel from "./components/SessionsPanel";
+import SessionBar from "./components/SessionBar";
+import SessionsPanel, { type ExportSummary } from "./components/SessionsPanel";
 import { createEmptyProject, projectPresets } from "./editor/project";
-import type { Clip, KiroProject, MediaAsset, Track } from "./editor/types";
+import type { Clip, KiroProject, MediaAsset, ProjectSettings } from "./editor/types";
 import { historyReducer } from "./editor/history";
 import {
   activeEpisode,
+  addBeat,
+  addScene,
+  allBeats,
   applyStoryToProject,
+  attachCaptionClip,
+  beatStartTime,
+  duplicateBeat,
+  episodeDuration,
+  findBeat,
+  findBeatByClip,
   migrateLegacyProject,
+  moveBeat,
+  moveBeatToScene,
   removeBeat,
   restoreCut,
+  setHook,
+  splitBeat,
+  updateBeatClip,
+  updateEpisode,
   validateClipEdit,
   writeBackClip,
   type Beat,
+  type Episode,
   type Scene,
   type Story,
 } from "./editor/story";
 import {
   nextSession,
-  SESSION_META,
   SESSION_ORDER,
   type SessionId,
 } from "./editor/sessions";
@@ -66,6 +91,16 @@ import {
 } from "./editor/storage";
 import { recordingFormat, renderVideo } from "./editor/engine";
 
+const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[] = [
+  { value: "9:16", label: "Reels / Shorts · 9:16" },
+  { value: "16:9", label: "YouTube · 16:9" },
+  { value: "1:1", label: "Quadrado · 1:1" },
+  { value: "4:5", label: "Feed · 4:5" },
+  { value: "2:3", label: "Retrato · 2:3" },
+  { value: "4:3", label: "Clássico · 4:3" },
+  { value: "21:9", label: "Ultrawide · 21:9" },
+];
+
 export default function App() {
   const [history, dispatch] = useReducer(historyReducer, undefined, () => ({
     present: createEmptyProject(),
@@ -83,22 +118,35 @@ export default function App() {
   const [notice, setNotice] = useState(""),
     [saveState, setSaveState] = useState("Carregando…"),
     [focus, setFocus] = useState(false),
-    [drawer, setDrawer] = useState<"media" | "inspector" | "none">("none");
+    // Fase 1: a Biblioteca é um drawer sobre o painel da sessão — aberto
+    // por padrão no computador (é o passo 1 do fluxo: colocar o vídeo),
+    // fechado no celular.
+    [drawer, setDrawer] = useState<"media" | "none">(() =>
+      typeof window === "undefined" ? "none" : window.innerWidth > 768 ? "media" : "none",
+    );
   const [projects, setProjects] = useState<KiroProject[] | null>(null),
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
     [progress, setProgress] = useState<number | null>(null);
-  // Fase 0 — sessões da história (Escrita, Cortes, Publicação funcionam).
+  // Fase 1 — sessões da história, zona segura, clipe selecionado na sessão.
   const [session, setSession] = useState<SessionId>("escrita"),
     [presetId, setPresetId] = useState(() =>
       defaultPresetFor(createEmptyProject().settings).id,
+    ),
+    [safeZone, setSafeZone] = useState(() =>
+      typeof window === "undefined" ? false : window.innerWidth <= 768,
+    ),
+    [selectedBeatId, setSelectedBeatId] = useState<string | null>(null),
+    [exportSummary, setExportSummary] = useState<ExportSummary | null>(null),
+    // No celular a timeline nasce recolhida, atrás do botão "Ver timeline".
+    [showTimeline, setShowTimeline] = useState(() =>
+      typeof window === "undefined" ? true : window.innerWidth > 768,
     );
   const [timelineHeight, setTimelineHeight] = useState(() =>
       typeof window === "undefined"
         ? 280
         : clamp(window.innerHeight * 0.38, 230, 310),
-    ),
-    [libraryWidth, setLibraryWidth] = useState(260);
+    );
   const [targetTrack, setTargetTrack] = useState("video-1");
   const abort = useRef<AbortController | null>(null),
     dirty = useRef(false),
@@ -115,6 +163,11 @@ export default function App() {
   const visiblePresets = presetsFor(project.settings.aspectRatio);
   const activePreset =
     visiblePresets.find((p) => p.id === presetId) ?? visiblePresets[0];
+  const story = project.story;
+  const episode = story ? activeEpisode(story) : null;
+  const episodeSeconds = story
+    ? episodeDuration(story)
+    : projectDuration(project);
   const enqueueSave = useCallback((p: KiroProject) => {
     const next = saveChain.current.catch(() => {}).then(() => saveProject(p));
     saveChain.current = next;
@@ -188,9 +241,9 @@ export default function App() {
     dispatch({ type: "edit", project: stamped });
   };
   /**
-   * Fase 0 — a história é a fonte da verdade: toda mudança na história
-   * regenera a timeline. Projetos do 0.5 (sem história) são migrados ao
-   * abrir: um episódio de uma cena só, um beat por clipe, sem perda.
+   * A história é a fonte da verdade: toda mudança na história regenera a
+   * timeline. Projetos do 0.5 (sem história) são migrados ao abrir: um
+   * episódio de uma cena só, um beat por clipe, sem perda.
    */
   const ensureStory = (p: KiroProject): KiroProject =>
     p.story ? p : applyStoryToProject(p, migrateLegacyProject(p));
@@ -225,9 +278,47 @@ export default function App() {
       })),
     }));
   };
+  const updateEpisodeFields = (patch: Partial<Episode>) => {
+    editStory((s) => updateEpisode(s, activeEpisode(s).id, patch));
+  };
+  const addBeatToScene = (sceneId: string) => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const result = addBeat(s, sceneId);
+    if (!result.beatId) return;
+    edit((p) => applyStoryToProject(p, result.story));
+    selectBeat(result.beatId);
+  };
+  const addSceneToEpisode = () => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const result = addScene(s, activeEpisode(s).id);
+    if (!result.sceneId) return;
+    edit((p) => applyStoryToProject(p, result.story));
+    setNotice("Nova cena criada. Escreva o que ela precisa entregar.");
+  };
+  const setHookBeat = (beatId: string) => {
+    editStory((s) => setHook(s, beatId));
+  };
+  const moveBeatHandler = (beatId: string, direction: -1 | 1) => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const result = moveBeat(s, beatId, direction);
+    if (!result.moved) {
+      setNotice("O beat já está no limite da cena.");
+      return;
+    }
+    edit((p) => applyStoryToProject(p, result.story));
+  };
+  const moveBeatToSceneHandler = (beatId: string, direction: -1 | 1) => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const result = moveBeatToScene(s, beatId, direction);
+    if (!result.moved) {
+      setNotice("Não há outra cena nessa direção.");
+      return;
+    }
+    edit((p) => applyStoryToProject(p, result.story));
+  };
   const cutBeat = (
     beatId: string,
-    opts?: { confirmRequired?: boolean; confirmHook?: boolean },
+    opts?: { confirmRequired?: boolean; confirmHook?: boolean; reason?: string },
   ) => {
     const story = current.current.story ?? migrateLegacyProject(current.current);
     const result = removeBeat(story, beatId, opts);
@@ -240,6 +331,7 @@ export default function App() {
     );
     if (result.warnings.length) setNotice(result.warnings.join(" "));
     setSelected([]);
+    setSelectedBeatId((id) => (id === beatId ? null : id));
   };
   const restoreCutEntry = (cutId: string) => {
     editStory((s) => restoreCut(s, cutId));
@@ -247,13 +339,16 @@ export default function App() {
   const selectBeat = (beatId: string) => {
     const story = current.current.story;
     if (!story) return;
-    const beat = story.episodes
-      .flatMap((e) => e.scenes)
-      .flatMap((s) => s.beats)
-      .find((b) => b.id === beatId);
-    if (!beat) return;
-    setSelected([beat.clip.id]);
-    setTime(beat.clip.start);
+    const found = findBeat(story, beatId);
+    if (!found) return;
+    setSelected([found.beat.clip.id]);
+    setSelectedBeatId(beatId);
+    setTime(beatStartTime(story, beatId) ?? found.beat.clip.start);
+  };
+  const goToBeat = (beatId: string) => {
+    setDrawer("none");
+    setSession("escrita");
+    selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
     end = () => dispatch({ type: "end" });
@@ -265,10 +360,47 @@ export default function App() {
           : [...ids, c.id]
         : [c.id],
     );
-    if (!multiple) setTime(c.start);
+    if (!multiple) {
+      setTime(c.start);
+      const s = current.current.story;
+      const found = s ? findBeatByClip(s, c.id) : undefined;
+      setSelectedBeatId(found ? found.beat.id : null);
+    }
   };
+  /**
+   * Fase 1 — ajuste do clipe escreve de volta no beat (transformação,
+   * volume, velocidade, fades). A legenda é derivada do beat: editar o
+   * texto de um clipe de legenda muda a legenda do beat na Escrita.
+   */
   const updateClip = (patch: Partial<Clip>) => {
     if (!selectedClip || locked) return;
+    const s = current.current.story;
+    if (selectedClip.id.startsWith("text-")) {
+      const beatId = selectedClip.id.slice(5);
+      if (patch.text !== undefined && s && findBeat(s, beatId)) {
+        updateBeat(beatId, {
+          caption: patch.text.trim()
+            ? { text: patch.text, styleId: "reel" }
+            : null,
+        });
+        return;
+      }
+      setNotice(
+        "A legenda nasce da fala do beat — edite na sessão Escrita.",
+      );
+      return;
+    }
+    const found = s ? findBeatByClip(s, selectedClip.id) : undefined;
+    if (found) {
+      const base =
+        patch.speed !== undefined
+          ? changeSpeed(found.beat.clip, patch.speed)
+          : found.beat.clip;
+      editStory((story) =>
+        updateBeatClip(story, selectedClip.id, { ...base, ...patch }),
+      );
+      return;
+    }
     edit((p) => ({
       ...p,
       tracks: p.tracks.map((t) => ({
@@ -288,66 +420,138 @@ export default function App() {
     dispatch({ type: "end" });
     dispatch({ type });
     setSelected([]);
+    setSelectedBeatId(null);
   };
+  /**
+   * Fase 1 — excluir na timeline corta o beat (com as regras de proteção:
+   * obrigatório e gancho pedem confirmação e vão para o registro).
+   */
   const remove = (ripple: boolean) => {
-    edit((p) => removeClips(p, selected, ripple));
+    const s = current.current.story;
+    if (!s) {
+      edit((p) => removeClips(p, selected, ripple));
+      setSelected([]);
+      return;
+    }
+    const notices: string[] = [];
+    for (const id of selected.filter((i) => i.startsWith("text-"))) {
+      updateBeat(id.slice(5), { caption: null });
+    }
+    let nextStory = s;
+    for (const clipId of selected.filter((i) => !i.startsWith("text-"))) {
+      const found = findBeatByClip(nextStory, clipId);
+      if (!found) continue;
+      const result = removeBeat(nextStory, found.beat.id, {});
+      if (!result.removed) {
+        if (result.needsConfirmation) notices.push(result.needsConfirmation);
+        continue;
+      }
+      nextStory = result.story;
+      notices.push(...result.warnings);
+    }
+    edit((p) => applyStoryToProject(p, nextStory));
+    if (notices.length) setNotice(notices.join(" "));
     setSelected([]);
+    setSelectedBeatId(null);
   };
+  /** Fase 1 — duplicar na timeline duplica o beat (com cópia do clipe). */
   const duplicate = () => {
-    const ids: string[] = [];
-    edit((p) => {
-      const editable = p.tracks
-        .filter((t) => !t.locked)
-        .flatMap((t) => t.clips)
-        .filter((c) => selected.includes(c.id));
-      if (!editable.length) return p;
-      const offset =
-        Math.max(...editable.map((c) => c.start + c.duration)) -
-        Math.min(...editable.map((c) => c.start));
-      return {
+    const s = current.current.story;
+    if (!s) {
+      const ids: string[] = [];
+      edit((p) => {
+        const editable = p.tracks
+          .filter((t) => !t.locked)
+          .flatMap((t) => t.clips)
+          .filter((c) => selected.includes(c.id));
+        if (!editable.length) return p;
+        const offset =
+          Math.max(...editable.map((c) => c.start + c.duration)) -
+          Math.min(...editable.map((c) => c.start));
+        return {
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.locked
+              ? t
+              : {
+                  ...t,
+                  clips: [
+                    ...t.clips,
+                    ...t.clips
+                      .filter((c) => selected.includes(c.id))
+                      .map((c) => {
+                        const id = crypto.randomUUID();
+                        ids.push(id);
+                        return { ...c, id, start: c.start + offset };
+                      }),
+                  ],
+                },
+          ),
+        };
+      });
+      setSelected(ids);
+      return;
+    }
+    let nextStory = s;
+    const newClipIds: string[] = [];
+    for (const clipId of selected) {
+      const found = findBeatByClip(nextStory, clipId);
+      if (!found) continue;
+      const result = duplicateBeat(nextStory, found.beat.id);
+      if (!result.beatId) continue;
+      nextStory = result.story;
+      const created = findBeat(nextStory, result.beatId);
+      if (created) newClipIds.push(created.beat.clip.id);
+    }
+    if (!newClipIds.length) return;
+    edit((p) => applyStoryToProject(p, nextStory));
+    setSelected(newClipIds);
+  };
+  /**
+   * Fase 1 — S divide o beat selecionado no ponto atual. O corte não pode
+   * cair dentro da fala (regra da cauda da palavra): só nas margens.
+   */
+  const divide = () => {
+    const at = frameTime(time, project.settings.fps);
+    const s = current.current.story;
+    if (!s) {
+      edit((p) => ({
         ...p,
         tracks: p.tracks.map((t) =>
           t.locked
             ? t
             : {
                 ...t,
-                clips: [
-                  ...t.clips,
-                  ...t.clips
-                    .filter((c) => selected.includes(c.id))
-                    .map((c) => {
-                      const id = crypto.randomUUID();
-                      ids.push(id);
-                      return { ...c, id, start: c.start + offset };
-                    }),
-                ],
+                clips: t.clips.flatMap((c) =>
+                  selected.includes(c.id) ? split(c, at) : [c],
+                ),
               },
         ),
-      };
-    });
-    setSelected(ids);
-  };
-  const divide = () => {
-    const at = frameTime(time, project.settings.fps);
-    edit((p) => ({
-      ...p,
-      tracks: p.tracks.map((t) =>
-        t.locked
-          ? t
-          : {
-              ...t,
-              clips: t.clips.flatMap((c) =>
-                selected.includes(c.id) ? split(c, at) : [c],
-              ),
-            },
-      ),
-    }));
-    setSelected([]);
+      }));
+      setSelected([]);
+      return;
+    }
+    const clipId = selected.at(-1);
+    if (!clipId) return;
+    if (clipId.startsWith("text-")) {
+      setNotice("A legenda não se divide — divida o beat dela.");
+      return;
+    }
+    const found = findBeatByClip(s, clipId);
+    if (!found) return;
+    const result = splitBeat(s, found.beat.id, at);
+    if (result.reason) {
+      setNotice(result.reason);
+      return;
+    }
+    if (!result.beatId) return;
+    edit((p) => applyStoryToProject(p, result.story));
+    selectBeat(result.beatId);
   };
   /**
-   * Fase 0 — ajuste na timeline escreve de volta no beat (regra: só
-   * dentro dos limites do beat). Mover o clipe é reordenar a história e
-   * não é permitido pela timeline; aparar respeita a cauda da palavra.
+   * Ajuste na timeline escreve de volta no beat (regra: só dentro dos
+   * limites do beat). Mover o clipe é reordenar a história e não é
+   * permitido pela timeline; aparar respeita a cauda da palavra.
    * Sem história (projeto 0.5 sem migrar), vale o comportamento antigo.
    */
   const onTimelineMove = (id: string, n: number, edge?: "start" | "end") => {
@@ -418,12 +622,20 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         duplicate();
-      } else if (e.code === "Space") {
+      } else if (e.code === "Space" || e.key.toLowerCase() === "k") {
+        // Espaço ou K: play/pause.
         e.preventDefault();
         if (projectDuration(project)) {
           if (time >= projectDuration(project)) setTime(0);
           setPlaying((v) => !v);
         }
+      } else if (e.key.toLowerCase() === "j") {
+        // J: voltar 5 s. L: avançar 5 s.
+        e.preventDefault();
+        setTime((t) => clamp(t - 5, 0, projectDuration(project)));
+      } else if (e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        setTime((t) => clamp(t + 5, 0, projectDuration(project)));
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         remove(false);
@@ -436,10 +648,24 @@ export default function App() {
             projectDuration(project),
           ),
         );
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        // Na sessão Cortes, as setas ↑↓ andam entre os beats.
+        if (session === "cortes" && story) {
+          const beats = allBeats(story);
+          const idx = beats.findIndex((b) => b.id === selectedBeatId);
+          const next =
+            e.key === "ArrowDown"
+              ? beats[Math.min(beats.length - 1, idx + 1)]
+              : beats[Math.max(0, idx - 1)];
+          if (next) {
+            e.preventDefault();
+            selectBeat(next.id);
+          }
+        }
       } else if (e.key >= "1" && e.key <= "6") {
-        // Atalhos das sessões (1–6): só as disponíveis nesta fase.
+        // Atalhos das sessões (1–6): todas as sessões, inclusive as automáticas.
         const id = SESSION_ORDER[Number(e.key) - 1];
-        if (id && SESSION_META[id].available) {
+        if (id) {
           e.preventDefault();
           setSession(id);
         }
@@ -448,7 +674,7 @@ export default function App() {
         e.preventDefault();
         setSession((s) => nextSession(s));
       } else if (e.key.toLowerCase() === "s" && selected.length) {
-        // S divide o clipe selecionado no ponto atual (só nas margens do beat).
+        // S divide o beat selecionado no ponto atual (só nas margens do beat).
         e.preventDefault();
         divide();
       }
@@ -456,57 +682,43 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  /**
+   * Fase 1 — adicionar mídia cria um beat na última cena do episódio
+   * ativo (a timeline é gerada a partir da história). Vídeo vira beat de
+   * fala, imagem vira beat de reação, áudio vira beat de música.
+   */
   const add = (asset: MediaAsset) => {
     const type = asset.type === "audio" ? "audio" : "video",
       id = crypto.randomUUID();
-    let start = 0;
-    edit((p) => {
-      let target =
-        p.tracks.find(
-          (t) => t.id === targetTrack && t.type === type && !t.locked,
-        ) ?? p.tracks.find((t) => t.type === type && !t.locked);
-      const tracks = [...p.tracks];
-      if (!target) {
-        target = {
-          id: crypto.randomUUID(),
-          name: type === "audio" ? "Áudio" : "Vídeo",
-          type,
-          clips: [],
-        };
-        tracks.push(target);
-      }
-      start = target.clips.reduce(
-        (n, c) => Math.max(n, c.start + c.duration),
-        0,
-      );
-      const duration = asset.type === "image" ? 4 : asset.duration!;
-      return {
-        ...p,
-        tracks: tracks.map((t) =>
-          t.id !== target!.id
-            ? t
-            : {
-                ...t,
-                clips: [
-                  ...t.clips,
-                  {
-                    id,
-                    assetId: asset.id,
-                    name: asset.name,
-                    type,
-                    start,
-                    duration,
-                    sourceIn: 0,
-                    sourceOut: duration,
-                    volume: 1,
-                    speed: 1,
-                  },
-                ],
-              },
-        ),
-      };
+    const duration = asset.type === "image" ? 4 : asset.duration!;
+    const clip: Clip = {
+      id,
+      assetId: asset.id,
+      name: asset.name,
+      type,
+      start: 0,
+      duration,
+      sourceIn: 0,
+      sourceOut: duration,
+      volume: 1,
+      speed: 1,
+    };
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const ep = activeEpisode(s);
+    const lastScene = ep.scenes[ep.scenes.length - 1];
+    if (!lastScene) return;
+    const kind =
+      asset.type === "audio" ? "musica" : asset.type === "image" ? "reacao" : "fala";
+    const result = addBeat(s, lastScene.id, {
+      kind,
+      clip,
+      text: asset.type === "audio" ? asset.name : "",
     });
+    if (!result.beatId) return;
+    edit((p) => applyStoryToProject(p, result.story));
+    const start = beatStartTime(result.story, result.beatId) ?? 0;
     setSelected([id]);
+    setSelectedBeatId(result.beatId);
     setTime(start);
   };
   const importFiles = async (files: FileList | null) => {
@@ -526,8 +738,8 @@ export default function App() {
       }
     }
     if (imported.length) {
-      // Fase 0: importar vai só para a biblioteca — nada é jogado na
-      // timeline sozinho. Quem quiser o vídeo na montagem adiciona ele.
+      // Importar vai só para a biblioteca — nada é jogado na timeline
+      // sozinho. Quem quiser o vídeo na montagem adiciona ele.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
     }
     setNotice(
@@ -576,6 +788,9 @@ export default function App() {
     setPlaying(false);
     setTime(0);
     setSelected([]);
+    setSelectedBeatId(null);
+    setExportSummary(null);
+    setSession("escrita");
     const withStory = ensureStory(p);
     current.current = withStory;
     dispatch({ type: "load", project: withStory });
@@ -603,48 +818,55 @@ export default function App() {
       setNotice(error(e));
     }
   };
-  const addText = (clips?: Clip[]) => {
-    const newClips = clips ?? [
-      {
-        id: crypto.randomUUID(),
-        name: "Novo título",
-        type: "text" as const,
-        start: time,
-        duration: 4,
-        text: "Sua história",
-        fontSize: 6,
-      },
-    ];
-    edit((p) => {
-      let target = p.tracks.find((t) => t.type === "text" && !t.locked);
-      const tracks = [...p.tracks];
-      if (!target) {
-        target = {
-          id: crypto.randomUUID(),
-          name: "Textos",
-          type: "text",
-          clips: [],
-        };
-        tracks.push(target);
-      }
-      return {
-        ...p,
-        tracks: tracks.map((t) =>
-          t.id === target!.id ? { ...t, clips: [...t.clips, ...newClips] } : t,
-        ),
-      };
-    });
-    setSelected([newClips[0].id]);
-    setDrawer("inspector");
+  /**
+   * Fase 1 — "Adicionar texto" cria um beat de texto na última cena.
+   * O clipe de texto é gerado pela história, como os demais.
+   */
+  const addText = () => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const ep = activeEpisode(s);
+    const lastScene = ep.scenes[ep.scenes.length - 1];
+    if (!lastScene) return;
+    const clip: Clip = {
+      id: crypto.randomUUID(),
+      name: "Novo título",
+      type: "text",
+      start: 0,
+      duration: 4,
+      text: "Sua história",
+      fontSize: 6,
+    };
+    const result = addBeat(s, lastScene.id, { kind: "texto", clip, text: "Sua história" });
+    if (!result.beatId) return;
+    edit((p) => applyStoryToProject(p, result.story));
+    setSelected([clip.id]);
+    setSelectedBeatId(result.beatId);
+    setTime(beatStartTime(result.story, result.beatId) ?? 0);
   };
+  /**
+   * Fase 1 — importar SRT anexa cada legenda ao beat que ela cobre no
+   * tempo (a legenda é fala real). Sem beat correspondente, vira um beat
+   * de texto na última cena.
+   */
   const importCaptions = async (file?: File) => {
     if (!file) return;
     try {
       const clips = parseSrt(await file.text());
       if (!clips.length)
         throw new Error("Não foram encontradas legendas SRT válidas.");
-      addText(clips);
-      setNotice(`${clips.length} legendas adicionadas como texto editável.`);
+      let s = current.current.story ?? migrateLegacyProject(current.current);
+      let attached = 0;
+      for (const clip of clips) {
+        const result = attachCaptionClip(s, clip);
+        s = result.story;
+        if (result.attached) attached++;
+      }
+      edit((p) => applyStoryToProject(p, s));
+      setNotice(
+        attached === clips.length
+          ? `${clips.length} legenda(s) anexada(s) às falas dos beats.`
+          : `${attached} de ${clips.length} legenda(s) anexada(s) às falas; o restante virou beat de texto.`,
+      );
     } catch (e) {
       setNotice(error(e));
     }
@@ -656,16 +878,26 @@ export default function App() {
     abort.current = controller;
     try {
       await enqueueSave(current.current);
+      // Fase 1: o preset de exportação é real — o bitrate dele vai para o render.
       const result = await renderVideo(
         current.current,
         resolution,
         controller.signal,
         setProgress,
+        {
+          videoBitsPerSecond: activePreset.videoBitsPerSecond,
+          audioBitsPerSecond: activePreset.audioBitsPerSecond,
+        },
       );
       download(
         result.blob,
         `${safeName(project.name)}-${resolution}p.${result.extension}`,
       );
+      setExportSummary({
+        duration: projectDuration(current.current),
+        format: result.extension.toUpperCase(),
+        presetLabel: activePreset.label,
+      });
       setNotice(`Vídeo ${result.extension.toUpperCase()} exportado.`);
       setExportOpen(false);
     } catch (e) {
@@ -675,21 +907,41 @@ export default function App() {
       setProgress(null);
     }
   };
-  const resize = (
-    e: React.PointerEvent<HTMLDivElement>,
-    axis: "vertical" | "horizontal",
-  ) => {
+  const copyCaption = async () => {
+    if (!episode) return;
+    const text = `${episode.caption ?? ""}\n${episode.hashtags ?? ""}`.trim();
+    if (!text) {
+      setNotice("Escreva a legenda na sessão Publicação antes de copiar.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Legenda copiada — cole no Instagram, TikTok ou YouTube Shorts.");
+    } catch {
+      setNotice("Não foi possível copiar. Selecione a legenda e copie manualmente.");
+    }
+  };
+  const onAspect = (r: ProjectSettings["aspectRatio"]) => {
+    edit((p) => ({
+      ...p,
+      settings: { ...p.settings, aspectRatio: r, ...projectPresets[r] },
+    }));
+    const next = defaultPresetFor({
+      ...project.settings,
+      aspectRatio: r,
+      ...projectPresets[r],
+    });
+    setPresetId(next.id);
+    setResolution(next.resolution);
+  };
+  const resizeTimeline = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const origin = e.clientY,
-      originX = e.clientX,
-      old = timelineHeight,
-      oldWidth = libraryWidth;
+      old = timelineHeight;
     const move = (event: PointerEvent) => {
-      if (axis === "vertical")
-        setTimelineHeight(
-          clamp(old + origin - event.clientY, 230, window.innerHeight * 0.65),
-        );
-      else setLibraryWidth(clamp(oldWidth + event.clientX - originX, 220, 420));
+      setTimelineHeight(
+        clamp(old + origin - event.clientY, 230, window.innerHeight * 0.65),
+      );
     };
     const element = e.currentTarget;
     const stop = () => {
@@ -704,11 +956,10 @@ export default function App() {
   if (!loaded) return <div className="loading">Abrindo seu estúdio…</div>;
   return (
     <div
-      className={`app-shell ${focus ? "focus" : ""} drawer-${drawer}`}
+      className={`app-shell ${focus ? "focus" : ""} ${showTimeline ? "" : "timeline-hidden"}`}
       style={
         {
           "--timeline-height": `${timelineHeight}px`,
-          "--library-width": `${libraryWidth}px`,
         } as React.CSSProperties
       }
     >
@@ -734,7 +985,42 @@ export default function App() {
             {saveState}
           </small>
         </div>
+        {episode && (
+          <div className="episode-name">
+            <input
+              aria-label="Título do episódio"
+              value={episode.title}
+              onFocus={begin}
+              onBlur={end}
+              onChange={(e) => updateEpisodeFields({ title: e.target.value })}
+            />
+            <small>{formatDuration(episodeSeconds)}</small>
+          </div>
+        )}
+        <label className="topbar-format">
+          Formato
+          <select
+            aria-label="Formato do projeto"
+            value={project.settings.aspectRatio}
+            onChange={(e) =>
+              onAspect(e.target.value as ProjectSettings["aspectRatio"])
+            }
+          >
+            {ASPECT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="top-actions">
+          <button
+            aria-pressed={drawer === "media"}
+            onClick={() => setDrawer(drawer === "media" ? "none" : "media")}
+          >
+            <Film size={16} />
+            <span>Mídia</span>
+          </button>
           <button
             onClick={() => void newProject()}
             disabled={busy || exporting}
@@ -766,7 +1052,11 @@ export default function App() {
           <button
             className="primary"
             onClick={() => {
+              // Fase 1: vai para a Publicação (onde está o check) e abre o
+              // diálogo de exportação — o mesmo comportamento do 0.5.
               setPlaying(false);
+              setDrawer("none");
+              setSession("publicacao");
               setExportOpen(true);
             }}
             disabled={busy || !projectDuration(project) || exporting}
@@ -776,129 +1066,96 @@ export default function App() {
           </button>
         </div>
       </header>
-      <nav className="workspace-tools" inert={busy || !!projects || exportOpen}>
-        <div>
-          <button
-            className={drawer === "media" ? "active" : ""}
-            onClick={() => setDrawer(drawer === "media" ? "none" : "media")}
-          >
-            <Film size={16} />
-            Mídia
-          </button>
-          <button onClick={() => addText()} disabled={busy || exporting}>
-            <Type size={16} />
-            Texto
-          </button>
-          <label className="button">
-            <Captions size={16} />
-            Legendas SRT
-            <input
-              aria-label="Importar legendas SRT"
-              hidden
-              type="file"
-              accept=".srt"
-              disabled={busy || exporting}
-              onChange={(e) => {
-                void importCaptions(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
-        <button
-          onClick={() =>
-            setDrawer(drawer === "inspector" ? "none" : "inspector")
-          }
-        >
-          <SlidersHorizontal size={16} />
-          Propriedades
-        </button>
-      </nav>
-      <main className="workspace" inert={exportOpen || !!projects || busy}>
-        <MediaLibrary
-          tracks={project.tracks}
-          targetTrack={targetTrack}
-          onTargetTrack={setTargetTrack}
-          assets={project.assets}
-          onImport={importFiles}
-          onAddToTimeline={add}
-          onRelink={relink}
-          busy={busy}
-        />
-        <div
-          role="separator"
-          aria-label="Largura da biblioteca"
-          aria-orientation="vertical"
-          className="library-resizer"
-          onPointerDown={(e) => resize(e, "horizontal")}
-        />
-        <Preview
-          project={project}
-          time={time}
-          playing={playing}
-          onTime={setTime}
-          onPlaying={setPlaying}
-          focus={focus}
-          onFocus={() => setFocus(!focus)}
-          selectedClip={locked ? undefined : selectedClip}
-          onTransform={updateClip}
-          onBegin={begin}
-          onEnd={end}
-        />
-        <Inspector
-          settings={project.settings}
-          clip={selectedClip}
-          locked={locked}
-          onAspect={(r) =>
-            edit((p) => ({
-              ...p,
-              settings: { ...p.settings, aspectRatio: r, ...projectPresets[r] },
-            }))
-          }
-          onChange={updateClip}
-          onBegin={begin}
-          onEnd={end}
-        />
-      </main>
-      {project.story && (
-        <SessionsPanel
-          story={project.story}
-          session={session}
-          onSession={setSession}
-          onUpdateBeat={updateBeat}
-          onUpdateScene={updateScene}
-          onCutBeat={cutBeat}
-          onRestoreCut={restoreCutEntry}
-          onSelectBeat={selectBeat}
-          onOpenExport={() => {
-            setPlaying(false);
-            setExportOpen(true);
-          }}
-          presetId={activePreset.id}
-          aspectRatio={project.settings.aspectRatio}
-          onPresetChange={(id) => {
-            const next = presetById(id);
-            setPresetId(next.id);
-            setResolution(next.resolution);
-            editStory((s) => ({
-              ...s,
-              episodes: s.episodes.map((e) =>
-                e.id === activeEpisode(s).id
-                  ? { ...e, exportPresetId: next.id }
-                  : e,
-              ),
-            }));
-          }}
-          onBegin={begin}
-          onEnd={end}
-        />
+      {story && (
+        <SessionBar story={story} session={session} onSession={setSession} />
       )}
+      <main className="stage-layout" inert={exportOpen || !!projects || busy}>
+        <div className="stage-column">
+          <Preview
+            project={project}
+            time={time}
+            playing={playing}
+            onTime={setTime}
+            onPlaying={setPlaying}
+            focus={focus}
+            onFocus={() => setFocus(!focus)}
+            selectedClip={locked ? undefined : selectedClip}
+            onTransform={updateClip}
+            onBegin={begin}
+            onEnd={end}
+            safeZone={safeZone}
+            onToggleSafeZone={() => setSafeZone((v) => !v)}
+            fill={selectedClip?.fit ?? "conter"}
+            canFill={!!selectedClip && selectedClip.type === "video"}
+            onToggleFill={() => {
+              if (!selectedClip) return;
+              updateClip({
+                fit: selectedClip.fit === "preencher" ? "conter" : "preencher",
+              });
+            }}
+          />
+          <ClipAdjustments
+            clip={selectedClip}
+            locked={locked}
+            onChange={updateClip}
+            onBegin={begin}
+            onEnd={end}
+          />
+        </div>
+        <div className="session-column">
+          {story && (
+            <SessionsPanel
+              story={story}
+              session={session}
+              onUpdateBeat={updateBeat}
+              onUpdateScene={updateScene}
+              onUpdateEpisode={updateEpisodeFields}
+              onAddBeat={addBeatToScene}
+              onAddScene={addSceneToEpisode}
+              onSetHook={setHookBeat}
+              onMoveBeat={moveBeatHandler}
+              onMoveBeatToScene={moveBeatToSceneHandler}
+              onCutBeat={cutBeat}
+              onRestoreCut={restoreCutEntry}
+              onSelectBeat={selectBeat}
+              onGoToBeat={goToBeat}
+              onOpenExport={() => {
+                setPlaying(false);
+                setExportOpen(true);
+              }}
+              presetId={activePreset.id}
+              aspectRatio={project.settings.aspectRatio}
+              onPresetChange={(id) => {
+                const next = presetById(id);
+                setPresetId(next.id);
+                setResolution(next.resolution);
+                updateEpisodeFields({ exportPresetId: next.id });
+              }}
+              recordingFormatLabel={
+                format?.extension.toUpperCase() ?? "Indisponível"
+              }
+              exportSummary={exportSummary}
+              onCopyCaption={() => void copyCaption()}
+              selectedBeatId={selectedBeatId}
+              onBegin={begin}
+              onEnd={end}
+            />
+          )}
+        </div>
+      </main>
+      <button
+        className="timeline-toggle"
+        aria-expanded={showTimeline}
+        onClick={() => setShowTimeline((v) => !v)}
+      >
+        {showTimeline ? "Ocultar timeline" : "Ver timeline"}
+      </button>
       <div
         className="timeline-resizer"
         role="separator"
         aria-label="Altura da timeline"
         aria-orientation="horizontal"
-        onPointerDown={(e) => resize(e, "vertical")}
+        onPointerDown={resizeTimeline}
       >
         <span />
       </div>
@@ -928,6 +1185,12 @@ export default function App() {
             }))
           }
           onAddTrack={(type) => {
+            if (current.current.story) {
+              setNotice(
+                "As trilhas são geradas pela história — adicione beats na sessão Escrita.",
+              );
+              return;
+            }
             const id = crypto.randomUUID();
             edit((p) => ({
               ...p,
@@ -943,6 +1206,24 @@ export default function App() {
             }));
             setTargetTrack(id);
           }}
+        />
+      </div>
+      <div
+        className={`library-drawer ${drawer === "media" ? "open" : "closed"}`}
+        inert={busy || !!projects || exportOpen}
+      >
+        <MediaLibrary
+          tracks={project.tracks}
+          targetTrack={targetTrack}
+          onTargetTrack={setTargetTrack}
+          assets={project.assets}
+          onImport={importFiles}
+          onAddToTimeline={add}
+          onRelink={relink}
+          busy={busy}
+          onAddText={addText}
+          onImportCaptions={importCaptions}
+          hideTargetTrack={!!story}
         />
       </div>
       {notice && (
@@ -1111,6 +1392,11 @@ export default function App() {
       )}
     </div>
   );
+}
+function formatDuration(seconds: number) {
+  if (seconds < 60) return `${seconds.toFixed(0)} s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 }
 function safeName(name: string) {
   return (

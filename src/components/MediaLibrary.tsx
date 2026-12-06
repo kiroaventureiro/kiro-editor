@@ -10,6 +10,11 @@ interface Props {
   onAddToTimeline: (asset: MediaAsset) => void;
   onRelink: (id: string, file: File) => void;
   busy: boolean;
+  /** Fase 1: texto e legendas vivem na Biblioteca (a barra de ferramentas sumiu). */
+  onAddText: () => void;
+  onImportCaptions: (file: File) => void;
+  /** Fase 1: com história, as trilhas são geradas — o seletor de trilha some. */
+  hideTargetTrack?: boolean;
 }
 export default function MediaLibrary({
   tracks,
@@ -20,6 +25,9 @@ export default function MediaLibrary({
   onAddToTimeline,
   onRelink,
   busy,
+  onAddText,
+  onImportCaptions,
+  hideTargetTrack,
 }: Props) {
   const [search, setSearch] = useState("");
   return (
@@ -63,23 +71,41 @@ export default function MediaLibrary({
           onChange={(e) => setSearch(e.target.value)}
         />
       </label>
-      <label className="target-track">
-        Adicionar à trilha
-        <select
-          aria-label="Trilha de destino"
-          value={targetTrack}
-          onChange={(e) => onTargetTrack(e.target.value)}
-        >
-          {tracks
-            .filter((t) => !t.locked && t.type !== "text")
-            .map((t) => (
-              <option value={t.id} key={t.id}>
-                {t.name}
-              </option>
-            ))}
-        </select>
-        <small>Áudios usam uma trilha de áudio compatível.</small>
-      </label>
+      <div className="library-actions">
+        <button onClick={onAddText}>Adicionar texto</button>
+        <label className="button-like">
+          Importar legendas SRT
+          <input
+            aria-label="Importar legendas SRT"
+            hidden
+            type="file"
+            accept=".srt,.vtt"
+            onChange={(e) => {
+              if (e.target.files?.[0]) onImportCaptions(e.target.files[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      {!hideTargetTrack && (
+        <label className="target-track">
+          Adicionar à trilha
+          <select
+            aria-label="Trilha de destino"
+            value={targetTrack}
+            onChange={(e) => onTargetTrack(e.target.value)}
+          >
+            {tracks
+              .filter((t) => !t.locked && t.type !== "text")
+              .map((t) => (
+                <option value={t.id} key={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </select>
+          <small>Áudios usam uma trilha de áudio compatível.</small>
+        </label>
+      )}
       <div className="asset-list">
         {assets
           .filter((a) => a.name.toLowerCase().includes(search.toLowerCase()))
