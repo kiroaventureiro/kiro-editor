@@ -306,8 +306,19 @@ export default function Preview({
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
             onChange={(e) => {
-              setTimeText(e.target.value);
+              const next = e.target.value;
+              setTimeText(next);
               setTimeNote("");
+              // Busca ao digitar (como no 0.5): o campo só confirmava no blur,
+              // então preencher o campo sem sair dele nunca movia a prévia.
+              const result = parseTimeInput(next, duration);
+              if (result.ok) {
+                onTime(result.value);
+                if (result.clamped)
+                  setTimeNote(
+                    `Tempo limitado ao fim do vídeo (${duration.toFixed(2)} s).`,
+                  );
+              }
             }}
           />
           <span>/ {duration.toFixed(2)} s</span>
