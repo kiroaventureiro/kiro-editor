@@ -14,9 +14,34 @@ import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
 import Inspector from "./components/Inspector";
 import Timeline from "./components/Timeline";
+import SessionsPanel from "./components/SessionsPanel";
 import { createEmptyProject, projectPresets } from "./editor/project";
 import type { Clip, KiroProject, MediaAsset, Track } from "./editor/types";
 import { historyReducer } from "./editor/history";
+import {
+  activeEpisode,
+  applyStoryToProject,
+  migrateLegacyProject,
+  removeBeat,
+  restoreCut,
+  validateClipEdit,
+  writeBackClip,
+  type Beat,
+  type Scene,
+  type Story,
+} from "./editor/story";
+import {
+  nextSession,
+  SESSION_META,
+  SESSION_ORDER,
+  type SessionId,
+} from "./editor/sessions";
+import {
+  defaultPresetFor,
+  presetById,
+  presetsFor,
+} from "./editor/exportPresets";
+import { canExportResolution, proUpsellMessage } from "./editor/plan";
 import {
   changeSpeed,
   clamp,
@@ -63,6 +88,11 @@ export default function App() {
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
     [progress, setProgress] = useState<number | null>(null);
+  // Fase 0 — sessões da história (Escrita, Cortes, Publicação funcionam).
+  const [session, setSession] = useState<SessionId>("escrita"),
+    [presetId, setPresetId] = useState(() =>
+      defaultPresetFor(createEmptyProject().settings).id,
+    );
   const [timelineHeight, setTimelineHeight] = useState(() =>
       typeof window === "undefined"
         ? 280
@@ -82,6 +112,9 @@ export default function App() {
     (t) => t.locked && t.clips.some((c) => c.id === selectedClip?.id),
   );
   const format = recordingFormat();
+  const visiblePresets = presetsFor(project.settings.aspectRatio);
+  const activePreset =
+    visiblePresets.find((p) => p.id === presetId) ?? visiblePresets[0];
   const enqueueSave = useCallback((p: KiroProject) => {
     const next = saveChain.current.catch(() => {}).then(() => saveProject(p));
     saveChain.current = next;
@@ -91,7 +124,8 @@ export default function App() {
     let alive = true;
     void loadLast()
       .then((p) => {
-        if (alive && p) dispatch({ type: "load", project: p });
+        if (alive && p)
+          dispatch({ type: "load", project: ensureStory(p) });
       })
       .catch((e: Error) => {
         if (alive)
@@ -152,6 +186,74 @@ export default function App() {
     const stamped = { ...next, updatedAt: new Date().toISOString() };
     current.current = stamped;
     dispatch({ type: "edit", project: stamped });
+  };
+  /**
+   * Fase 0 — a história é a fonte da verdade: toda mudança na história
+   * regenera a timeline. Projetos do 0.5 (sem história) são migrados ao
+   * abrir: um episódio de uma cena só, um beat por clipe, sem perda.
+   */
+  const ensureStory = (p: KiroProject): KiroProject =>
+    p.story ? p : applyStoryToProject(p, migrateLegacyProject(p));
+  const editStory = (fn: (s: Story) => Story) => {
+    edit((p) => {
+      const story = p.story ?? migrateLegacyProject(p);
+      return applyStoryToProject(p, fn(story));
+    });
+  };
+  const updateBeat = (beatId: string, patch: Partial<Beat>) => {
+    editStory((s) => ({
+      ...s,
+      episodes: s.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((sc) => ({
+          ...sc,
+          beats: sc.beats.map((b) =>
+            b.id === beatId ? { ...b, ...patch } : b,
+          ),
+        })),
+      })),
+    }));
+  };
+  const updateScene = (sceneId: string, patch: Partial<Scene>) => {
+    editStory((s) => ({
+      ...s,
+      episodes: s.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((sc) =>
+          sc.id === sceneId ? { ...sc, ...patch } : sc,
+        ),
+      })),
+    }));
+  };
+  const cutBeat = (
+    beatId: string,
+    opts?: { confirmRequired?: boolean; confirmHook?: boolean },
+  ) => {
+    const story = current.current.story ?? migrateLegacyProject(current.current);
+    const result = removeBeat(story, beatId, opts);
+    if (!result.removed) {
+      if (result.needsConfirmation) setNotice(result.needsConfirmation);
+      return;
+    }
+    edit((p) =>
+      applyStoryToProject(p, result.story),
+    );
+    if (result.warnings.length) setNotice(result.warnings.join(" "));
+    setSelected([]);
+  };
+  const restoreCutEntry = (cutId: string) => {
+    editStory((s) => restoreCut(s, cutId));
+  };
+  const selectBeat = (beatId: string) => {
+    const story = current.current.story;
+    if (!story) return;
+    const beat = story.episodes
+      .flatMap((e) => e.scenes)
+      .flatMap((s) => s.beats)
+      .find((b) => b.id === beatId);
+    if (!beat) return;
+    setSelected([beat.clip.id]);
+    setTime(beat.clip.start);
   };
   const begin = () => dispatch({ type: "begin" }),
     end = () => dispatch({ type: "end" });
@@ -242,6 +344,43 @@ export default function App() {
     }));
     setSelected([]);
   };
+  /**
+   * Fase 0 — ajuste na timeline escreve de volta no beat (regra: só
+   * dentro dos limites do beat). Mover o clipe é reordenar a história e
+   * não é permitido pela timeline; aparar respeita a cauda da palavra.
+   * Sem história (projeto 0.5 sem migrar), vale o comportamento antigo.
+   */
+  const onTimelineMove = (id: string, n: number, edge?: "start" | "end") => {
+    const p = current.current;
+    const clip = p.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === id);
+    if (!clip) return;
+    const next = edge ? trim(clip, edge, n, p) : { ...clip, start: n };
+    if (!p.story) {
+      edit((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.locked
+            ? t
+            : {
+                ...t,
+                clips: t.clips.map((c) => (c.id === id ? next : c)),
+              },
+        ),
+      }));
+      return;
+    }
+    const validation = validateClipEdit(p.story, id, next, clip);
+    if (!validation.ok) {
+      setNotice(validation.reason);
+      return;
+    }
+    edit((prev) => {
+      const story = prev.story ?? migrateLegacyProject(prev);
+      return applyStoryToProject(prev, writeBackClip(story, id, next));
+    });
+  };
   const manualSave = async () => {
     try {
       await enqueueSave(current.current);
@@ -297,6 +436,21 @@ export default function App() {
             projectDuration(project),
           ),
         );
+      } else if (e.key >= "1" && e.key <= "6") {
+        // Atalhos das sessões (1–6): só as disponíveis nesta fase.
+        const id = SESSION_ORDER[Number(e.key) - 1];
+        if (id && SESSION_META[id].available) {
+          e.preventDefault();
+          setSession(id);
+        }
+      } else if (e.key === "Enter" && !target.closest("button")) {
+        // Enter avança de sessão (a ordem é fixa: Escrita → Cortes → Publicação).
+        e.preventDefault();
+        setSession((s) => nextSession(s));
+      } else if (e.key.toLowerCase() === "s" && selected.length) {
+        // S divide o clipe selecionado no ponto atual (só nas margens do beat).
+        e.preventDefault();
+        divide();
       }
     };
     window.addEventListener("keydown", key);
@@ -372,9 +526,9 @@ export default function App() {
       }
     }
     if (imported.length) {
+      // Fase 0: importar vai só para a biblioteca — nada é jogado na
+      // timeline sozinho. Quem quiser o vídeo na montagem adiciona ele.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
-      if (imported.length === 1 && !projectDuration(current.current))
-        add(imported[0]);
     }
     setNotice(
       failures.length
@@ -422,9 +576,11 @@ export default function App() {
     setPlaying(false);
     setTime(0);
     setSelected([]);
-    current.current = p;
-    dispatch({ type: "load", project: p });
+    const withStory = ensureStory(p);
+    current.current = withStory;
+    dispatch({ type: "load", project: withStory });
     setProjects(null);
+    setPresetId(defaultPresetFor(withStory.settings).id);
   };
   const newProject = async () => {
     try {
@@ -441,7 +597,7 @@ export default function App() {
         throw new Error("O arquivo de edição deve ter no máximo 20 MB.");
       const p = await hydrate(validateProject(JSON.parse(await file.text())));
       p.id = crypto.randomUUID();
-      await switchProject(p);
+      await switchProject(ensureStory(p));
       setNotice("Cópia aberta. Reconecte os arquivos que estiverem ausentes.");
     } catch (e) {
       setNotice(error(e));
@@ -704,6 +860,39 @@ export default function App() {
           onEnd={end}
         />
       </main>
+      {project.story && (
+        <SessionsPanel
+          story={project.story}
+          session={session}
+          onSession={setSession}
+          onUpdateBeat={updateBeat}
+          onUpdateScene={updateScene}
+          onCutBeat={cutBeat}
+          onRestoreCut={restoreCutEntry}
+          onSelectBeat={selectBeat}
+          onOpenExport={() => {
+            setPlaying(false);
+            setExportOpen(true);
+          }}
+          presetId={activePreset.id}
+          aspectRatio={project.settings.aspectRatio}
+          onPresetChange={(id) => {
+            const next = presetById(id);
+            setPresetId(next.id);
+            setResolution(next.resolution);
+            editStory((s) => ({
+              ...s,
+              episodes: s.episodes.map((e) =>
+                e.id === activeEpisode(s).id
+                  ? { ...e, exportPresetId: next.id }
+                  : e,
+              ),
+            }));
+          }}
+          onBegin={begin}
+          onEnd={end}
+        />
+      )}
       <div
         className="timeline-resizer"
         role="separator"
@@ -720,25 +909,7 @@ export default function App() {
           time={time}
           onSeek={setTime}
           onSelect={select}
-          onMove={(id, n, edge) =>
-            edit((p) => ({
-              ...p,
-              tracks: p.tracks.map((t) =>
-                t.locked
-                  ? t
-                  : {
-                      ...t,
-                      clips: t.clips.map((c) =>
-                        c.id !== id
-                          ? c
-                          : edge
-                            ? trim(c, edge, n, p)
-                            : { ...c, start: n },
-                      ),
-                    },
-              ),
-            }))
-          }
+          onMove={onTimelineMove}
           onBegin={begin}
           onEnd={end}
           onSplit={divide}
@@ -852,17 +1023,29 @@ export default function App() {
             </div>
             <p>A montagem completa, com textos, movimento e áudio.</p>
             <label>
-              Resolução
+              Preset de exportação
               <select
-                aria-label="Resolução de exportação"
+                aria-label="Preset de exportação"
                 disabled={exporting}
-                value={resolution}
-                onChange={(e) => setResolution(Number(e.target.value))}
+                value={activePreset.id}
+                onChange={(e) => {
+                  const next = presetById(e.target.value);
+                  setPresetId(next.id);
+                  setResolution(next.resolution);
+                }}
               >
-                <option value={720}>720p · arquivo menor</option>
-                <option value={1080}>1080p · alta definição</option>
+                {visiblePresets.map((p) => (
+                  <option
+                    key={p.id}
+                    value={p.id}
+                    disabled={!canExportResolution(p.resolution)}
+                  >
+                    {p.label}
+                  </option>
+                ))}
               </select>
             </label>
+            <p className="panel-tip">{activePreset.description}</p>
             <div className="export-specs">
               <span>
                 Formato{" "}
@@ -871,13 +1054,27 @@ export default function App() {
                 </strong>
               </span>
               <span>
+                Saída{" "}
+                <strong>
+                  {activePreset.width} × {activePreset.height}
+                </strong>
+              </span>
+              <span>
                 Duração <strong>{projectDuration(project).toFixed(1)} s</strong>
               </span>
             </div>
+            {!canExportResolution(activePreset.resolution) && (
+              <p className="panel-tip">
+                {proUpsellMessage("Exportação em 4K")}
+              </p>
+            )}
             <p className="panel-tip">
               Exportação local em tempo real. Mantenha esta aba visível e o
-              dispositivo ativo até terminar. O formato depende do navegador;
-              esta versão não faz conversão posterior para MP4.
+              dispositivo ativo até terminar. O formato depende do navegador
+              {format
+                ? ` — neste navegador: ${format.extension.toUpperCase()}`
+                : ""}
+              ; esta versão não faz conversão posterior para MP4.
             </p>
             {exporting ? (
               <>

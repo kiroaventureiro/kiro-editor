@@ -51,7 +51,7 @@ export interface ProjectSettings {
   width: number;
   height: number;
   fps: number;
-  aspectRatio: "16:9" | "9:16" | "1:1" | "4:5";
+  aspectRatio: "16:9" | "9:16" | "1:1" | "4:5" | "2:3" | "4:3" | "21:9";
 }
 
 export interface KiroProject {
@@ -63,4 +63,10 @@ export interface KiroProject {
   settings: ProjectSettings;
   assets: MediaAsset[];
   tracks: Track[];
+  /**
+   * A história (Fase 0): Projeto → Episódio → Cena → Beat → Clipe.
+   * Quando presente, a timeline (`tracks`) é uma visão gerada a partir
+   * dela. Projetos do 0.5 não têm o campo e são migrados ao abrir.
+   */
+  story?: import("./story").Story;
 }

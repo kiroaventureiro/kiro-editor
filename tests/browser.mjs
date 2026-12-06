@@ -125,8 +125,12 @@ try {
     .click();
   await page.waitForFunction(
     () =>
+      // Fase 0: o campo exibe o tempo em pt-BR ("4,50"), então a vírgula
+      // precisa virar ponto antes do Number — Number("4,50") é NaN.
       Number(
-        document.querySelector('input[aria-label="Posição em segundos"]').value,
+        document
+          .querySelector('input[aria-label="Posição em segundos"]')
+          .value.replace(",", "."),
       ) > 4.5,
     {},
     { timeout: 15000 },
@@ -168,15 +172,21 @@ try {
   );
   console.log("Export metadata", JSON.stringify(probe));
   await writeFile(`${output}/export-probe.json`, JSON.stringify(probe, null, 2));
+  // Fase 0: o projeto novo nasce 9:16 e a exportação padrão (720p) é 720×1280.
+  // (Antes da Fase 0 o padrão era 16:9 e a exportação era 1280×720.)
   assert(
     probe.streams.some(
-      (s) => s.codec_type === "video" && s.width === 1280 && s.height === 720,
+      (s) => s.codec_type === "video" && s.width === 720 && s.height === 1280,
     ),
   );
   assert(probe.streams.some((s) => s.codec_type === "audio"));
   assert(
     Number(probe.format.duration) > 5.8 && Number(probe.format.duration) < 7.5,
   );
+  // Fase 0: o vídeo 16:9 é desenhado com "fit" dentro do quadro 9:16
+  // (720×1280), com barras pretas acima e abaixo — por isso a amostra de cor
+  // é um recorte do centro da imagem (200×200 em 260,540), e não a média
+  // do quadro inteiro, que seria diluída pelo preto das barras.
   for (const [time, ch] of [
     [0.25, 0],
     [2.5, 1],
@@ -190,7 +200,7 @@ try {
       "-i",
       file,
       "-vf",
-      "scale=1:1",
+      "crop=200:200:260:540,scale=1:1",
       "-frames:v",
       "1",
       "-f",

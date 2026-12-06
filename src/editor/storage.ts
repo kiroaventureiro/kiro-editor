@@ -42,6 +42,29 @@ export async function putMedia(id: string, file: Blob) {
   urls.set(id, url);
   return url;
 }
+export async function getMediaBlob(id: string): Promise<Blob | undefined> {
+  const blob = await run<Blob | undefined>("media", "readonly", (s) =>
+    s.get(id),
+  );
+  return blob;
+}
+export async function deleteMedia(id: string): Promise<void> {
+  await run("media", "readwrite", (s) => s.delete(id));
+  if (urls.has(id)) {
+    URL.revokeObjectURL(urls.get(id)!);
+    urls.delete(id);
+  }
+}
+export async function deleteProject(id: string): Promise<void> {
+  const p = await run<KiroProject | undefined>("projects", "readonly", (s) =>
+    s.get(id),
+  );
+  await run("projects", "readwrite", (s) => s.delete(id));
+  if (p)
+    for (const a of p.assets)
+      await deleteMedia(a.id).catch(() => {});
+  if (localStorage.getItem(LAST) === id) localStorage.removeItem(LAST);
+}
 export async function hydrate(p: KiroProject): Promise<KiroProject> {
   const assets = await Promise.all(
     p.assets.map(async (a) => {
@@ -90,7 +113,9 @@ export function validateProject(value: unknown): KiroProject {
     typeof p.id !== "string" ||
     typeof p.name !== "string" ||
     !p.settings ||
-    !["16:9", "9:16", "1:1", "4:5"].includes(p.settings.aspectRatio) ||
+    !["16:9", "9:16", "1:1", "4:5", "2:3", "4:3", "21:9"].includes(
+      p.settings.aspectRatio,
+    ) ||
     ![p.settings.width, p.settings.height, p.settings.fps].every(
       (n) => finite(n) && n > 0,
     ) ||
@@ -173,6 +198,18 @@ export function validateProject(value: unknown): KiroProject {
           throw new Error("Texto inválido.");
       clips.add(c.id);
     }
+  }
+  if (p.story !== undefined) {
+    const s = p.story as unknown as Record<string, unknown>;
+    if (
+      !s ||
+      typeof s !== "object" ||
+      s.version !== 1 ||
+      !Array.isArray(s.episodes) ||
+      !Array.isArray(s.cutLog) ||
+      typeof s.activeEpisodeId !== "string"
+    )
+      throw new Error("História inválida no projeto.");
   }
   return {
     ...p,
