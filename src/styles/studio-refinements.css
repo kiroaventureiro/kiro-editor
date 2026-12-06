@@ -535,3 +535,134 @@ body,
     width: 12px;
   }
 }
+
+/* Fase 0 — sessões da história (estrutura antes do design). */
+.sessions-panel {
+  border-top: 1px solid var(--border, #2a2a3a);
+  background: var(--panel, #17141f);
+  padding: 8px 12px 12px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.session-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.session-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #2a2a3a);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.session-tab.active {
+  border-color: #8b5cf6;
+  background: rgba(139, 92, 246, 0.15);
+}
+.session-tab:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.session-number {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.session-status {
+  font-weight: 700;
+}
+.session-tab.status-aviso .session-status {
+  color: #f59e0b;
+}
+.session-tab.status-feita .session-status {
+  color: #22c55e;
+}
+.session-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scene-block {
+  border: 1px solid var(--border, #2a2a3a);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scene-block legend {
+  font-weight: 700;
+  padding: 0 6px;
+}
+.beat-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.beat-row textarea {
+  flex: 1;
+  min-width: 220px;
+}
+.beat-kind {
+  font-size: 11px;
+  text-transform: uppercase;
+  opacity: 0.7;
+  padding-top: 8px;
+}
+.beat-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  padding-top: 6px;
+}
+.beat-card {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--border, #2a2a3a);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.beat-card small {
+  opacity: 0.75;
+}
+.beat-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.beat-actions .danger {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+.story-check {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.story-check li {
+  border-radius: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #2a2a3a);
+}
+.story-check .issue-erro {
+  border-color: #ef4444;
+}
+.story-check .issue-aviso {
+  border-color: #f59e0b;
+}
+.time-note {
+  color: #f59e0b;
+  font-size: 12px;
+}

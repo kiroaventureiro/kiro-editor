@@ -104,6 +104,9 @@ export default function Inspector({
           <option value="9:16">Reels / Shorts · 9:16</option>
           <option value="1:1">Quadrado · 1:1</option>
           <option value="4:5">Feed · 4:5</option>
+          <option value="2:3">Retrato · 2:3</option>
+          <option value="4:3">Clássico · 4:3</option>
+          <option value="21:9">Ultrawide · 21:9</option>
         </select>
       </label>
       <p className="specs">{settings.width} × {settings.height} · {settings.fps} fps</p>

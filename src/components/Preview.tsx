@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
 import { Composition } from "../editor/engine";
 import { clamp, projectDuration } from "../editor/operations";
+import { formatTimeInput, parseTimeInput } from "../editor/timeparse";
 interface Props {
   project: KiroProject;
   time: number;
@@ -36,7 +37,29 @@ export default function Preview({
   latest.current = { project, time, playing, onTime, onPlaying };
   const [status, setStatus] = useState(""),
     [ready, setReady] = useState(false),
-    [quality, setQuality] = useState(540);
+    [quality, setQuality] = useState(540),
+    [timeText, setTimeText] = useState(() => formatTimeInput(time)),
+    [timeNote, setTimeNote] = useState("");
+  const timeInputFocused = useRef(false);
+  // Mantém o campo sincronizado com a reprodução, sem atrapalhar a digitação.
+  useEffect(() => {
+    if (!timeInputFocused.current) setTimeText(formatTimeInput(time));
+  }, [time]);
+  const commitTime = () => {
+    const result = parseTimeInput(timeText, duration);
+    if (!result.ok) {
+      setTimeNote(result.reason);
+      setTimeText(formatTimeInput(time));
+      return;
+    }
+    onTime(result.value);
+    setTimeText(formatTimeInput(result.value));
+    setTimeNote(
+      result.clamped
+        ? `Tempo limitado ao fim do vídeo (${duration.toFixed(2)} s).`
+        : "",
+    );
+  };
   const drag = useRef<
     { x: number; y: number; cx: number; cy: number } | undefined
   >(undefined);
@@ -269,14 +292,26 @@ export default function Preview({
         <label className="time-entry">
           <input
             aria-label="Posição em segundos"
-            type="number"
-            min={0}
-            max={duration}
-            step={1 / project.settings.fps}
-            value={Number(time.toFixed(3))}
-            onChange={(e) => onTime(clamp(Number(e.target.value), 0, duration))}
+            type="text"
+            inputMode="decimal"
+            value={timeText}
+            onFocus={() => {
+              timeInputFocused.current = true;
+            }}
+            onBlur={() => {
+              timeInputFocused.current = false;
+              commitTime();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+            onChange={(e) => {
+              setTimeText(e.target.value);
+              setTimeNote("");
+            }}
           />
           <span>/ {duration.toFixed(2)} s</span>
+          {timeNote && <span className="time-note">{timeNote}</span>}
         </label>
       </div>
     </section>
