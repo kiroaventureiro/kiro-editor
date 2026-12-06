@@ -62,6 +62,14 @@ interface SessionsPanelProps {
   selectedBeatId: string | null;
   onBegin: () => void;
   onEnd: () => void;
+  /**
+   * Revisão do assistente (2026-12-06): a confirmação "exportar mesmo
+   * assim" vive no App, não aqui — o rodapé do card de Publicação (o
+   * botão primário do assistente) e o botão "Exportar episódio" do corpo
+   * usam a mesma confirmação, e o App é quem decide abrir o diálogo.
+   */
+  exportConfirm: boolean;
+  onExportConfirmChange: (v: boolean) => void;
 }
 
 const KIND_LABELS: Record<BeatKind, string> = {
@@ -78,7 +86,6 @@ export default function SessionsPanel(props: SessionsPanelProps) {
   const episode = activeEpisode(story);
   const [pendingConfirm, setPendingConfirm] = useState<string | null>(null);
   const [cutReason, setCutReason] = useState("");
-  const [exportConfirm, setExportConfirm] = useState(false);
 
   const cutBeat = (beat: Beat) => {
     if ((beat.required || beat.hook) && pendingConfirm !== beat.id) {
@@ -453,7 +460,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
             publicar — episódio, cena e beat.
           </p>
           <StoryCheck story={story} onGoToBeat={props.onGoToBeat} />
-          <PublicationBody {...props} episode={episode} exportConfirm={exportConfirm} setExportConfirm={setExportConfirm} />
+          <PublicationBody {...props} episode={episode} exportConfirm={props.exportConfirm} setExportConfirm={props.onExportConfirmChange} />
         </div>
       )}
     </section>
@@ -511,11 +518,9 @@ function PublicationBody(
   const captionLength = captionText.length;
 
   const exportNow = () => {
-    if (errors.length && !props.exportConfirm) {
-      props.setExportConfirm(true);
-      return;
-    }
-    props.setExportConfirm(false);
+    // A confirmação de "exportar mesmo assim" (quando o check tem erros)
+    // é decidida pelo App, em onOpenExport — o rodapé do card de
+    // Publicação usa a mesma decisão.
     props.onOpenExport();
   };
 

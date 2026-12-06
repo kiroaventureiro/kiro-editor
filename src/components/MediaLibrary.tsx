@@ -1,4 +1,4 @@
-import { Plus, Upload, Search, Link2 } from "lucide-react";
+import { Plus, Trash2, Upload, Search, Link2 } from "lucide-react";
 import { useState } from "react";
 import type { MediaAsset, Track } from "../editor/types";
 interface Props {
@@ -15,6 +15,15 @@ interface Props {
   onImportCaptions: (file: File) => void;
   /** Fase 1: com história, as trilhas são geradas — o seletor de trilha some. */
   hideTargetTrack?: boolean;
+  /**
+   * Revisão do assistente (2026-12-06): excluir o vídeo da biblioteca.
+   * `removeFromTimeline` é verdadeiro quando o asset está em uso na
+   * montagem — aí o App corta os beats que usam ele (registro de cortes)
+   * antes de excluir. Sem o handler, o botão de excluir não aparece.
+   */
+  onDeleteAsset?: (asset: MediaAsset, removeFromTimeline: boolean) => void;
+  /** Quantos clipes da montagem usam cada asset (0 = pode sair direto). */
+  assetUsageCount?: (assetId: string) => number;
 }
 export default function MediaLibrary({
   tracks,
@@ -28,8 +37,13 @@ export default function MediaLibrary({
   onAddText,
   onImportCaptions,
   hideTargetTrack,
+  onDeleteAsset,
+  assetUsageCount,
 }: Props) {
   const [search, setSearch] = useState("");
+  // Confirmação em dois passos no próprio card: o id do asset que está
+  // pedindo confirmação de exclusão (null = nenhum).
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   return (
     <aside className="panel media-panel">
       <div className="panel-heading">
@@ -109,7 +123,11 @@ export default function MediaLibrary({
       <div className="asset-list">
         {assets
           .filter((a) => a.name.toLowerCase().includes(search.toLowerCase()))
-          .map((a) => (
+          .map((a) => {
+            const inUse = (assetUsageCount?.(a.id) ?? 0) > 0;
+            const usageCount = assetUsageCount?.(a.id) ?? 0;
+            const confirming = confirmingDelete === a.id;
+            return (
             <article
               className={`asset-card ${a.path ? "" : "missing"}`}
               key={a.id}
@@ -130,33 +148,70 @@ export default function MediaLibrary({
                         a.type
                       ]
                     : "Arquivo ausente"}
+                  {inUse ? ` · em uso em ${usageCount} clipe(s)` : ""}
                 </small>
               </div>
-              {a.path ? (
-                <button
-                  aria-label={`Adicionar ${a.name}`}
-                  onClick={() => onAddToTimeline(a)}
-                >
-                  <Plus size={18} />
-                </button>
-              ) : (
-                <label className="relink" title="Reconectar arquivo">
-                  <Link2 size={18} />
-                  <input
-                    aria-label={`Reconectar ${a.name}`}
-                    hidden
-                    type="file"
-                    accept={`${a.type}/*`}
-                    onChange={(e) => {
-                      if (e.target.files?.[0])
-                        onRelink(a.id, e.target.files[0]);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+              <div className="asset-actions">
+                {a.path ? (
+                  <button
+                    aria-label={`Adicionar ${a.name}`}
+                    onClick={() => onAddToTimeline(a)}
+                  >
+                    <Plus size={18} />
+                  </button>
+                ) : (
+                  <label className="relink" title="Reconectar arquivo">
+                    <Link2 size={18} />
+                    <input
+                      aria-label={`Reconectar ${a.name}`}
+                      hidden
+                      type="file"
+                      accept={`${a.type}/*`}
+                      onChange={(e) => {
+                        if (e.target.files?.[0])
+                          onRelink(a.id, e.target.files[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                )}
+                {onDeleteAsset && (
+                  <button
+                    className="asset-delete"
+                    aria-label={`Excluir ${a.name}`}
+                    title="Excluir da biblioteca"
+                    onClick={() => setConfirmingDelete(a.id)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </div>
+              {confirming && onDeleteAsset && (
+                <div className="asset-delete-confirm">
+                  <span>
+                    {inUse
+                      ? `Este arquivo está em uso em ${usageCount} clipe(s) da montagem. Remover da montagem e excluir da biblioteca? Os beats cortados vão para o registro de cortes e podem voltar com Restaurar.`
+                      : "Excluir este arquivo da biblioteca? O arquivo some deste navegador."}
+                  </span>
+                  <div className="asset-delete-confirm-actions">
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        onDeleteAsset(a, inUse);
+                        setConfirmingDelete(null);
+                      }}
+                    >
+                      {inUse ? "Remover da montagem e excluir" : "Excluir"}
+                    </button>
+                    <button onClick={() => setConfirmingDelete(null)}>
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
               )}
             </article>
-          ))}
+            );
+          })}
       </div>
       {!assets.length && (
         <p className="panel-tip">

@@ -1,33 +1,54 @@
 /**
- * KIRO Editor — Fase 1: o fluxo guiado por sessões.
+ * KIRO Editor — Fase 1 (revisão do assistente, 2026-12-06): um card por vez.
  *
- * Layout: topo (projeto, episódio, formato, Biblioteca, Exportar) →
- * barra de sessões (sempre visível) → canvas + painel da sessão →
- * timeline gerada embaixo (visão, não fonte).
+ * Layout: tela cheia preta (100dvh, sem rolagem da página) → faixa superior
+ * fina (marca, episódio, "Salvo neste navegador", "Passo X de 7", Início,
+ * Mídia, Exportar) → UM card centralizado por vez, que rola POR DENTRO.
+ *
+ * Passos (7): 0 Importação → 1 Escrita → 2 Cortes → 3 Transições →
+ * 4 Legendas → 5 Áudio → 6 Publicação. A landing ("Início") tem só dois
+ * cards grandes: "Importar vídeo" e "Editar vídeo".
  *
  * A história continua sendo a fonte da verdade (Fase 0): importar e
  * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
- * timeline escrevem de volta nos beats; a Biblioteca vive num drawer
- * sobre o painel da sessão.
+ * timeline escrevem de volta nos beats.
+ *
+ * Compatibilidade com o teste e2e (tests/browser.mjs): a MediaLibrary e a
+ * Timeline ficam montadas no DOM em TODOS os passos (dentro dos cards de
+ * Importação e de Cortes, ocultas fora deles) — o teste conta `.asset-card`
+ * e `.clip` depois do reload, na landing. O Preview é uma instância só e
+ * aparece nos cards de Importação, Escrita, Cortes e Publicação. Os botões
+ * "Mídia" e "Exportar" e o texto "Salvo neste navegador" estão no topo,
+ * visíveis em todas as telas, landing incluída.
  */
 import {
   Download,
   FolderOpen,
   Save,
-  Plus,
   Film,
+  Home,
+  Upload,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
 import ClipAdjustments from "./components/ClipAdjustments";
 import Timeline from "./components/Timeline";
-import SessionBar from "./components/SessionBar";
 import SessionsPanel, { type ExportSummary } from "./components/SessionsPanel";
 import { createEmptyProject, projectPresets } from "./editor/project";
 import type { Clip, KiroProject, MediaAsset, ProjectSettings } from "./editor/types";
 import { historyReducer } from "./editor/history";
+import { assetUsage } from "./editor/assets";
 import {
   activeEpisode,
   addBeat,
@@ -36,6 +57,8 @@ import {
   applyStoryToProject,
   attachCaptionClip,
   beatStartTime,
+  checkStory,
+  createEpisode,
   duplicateBeat,
   episodeDuration,
   findBeat,
@@ -57,11 +80,6 @@ import {
   type Story,
 } from "./editor/story";
 import {
-  nextSession,
-  SESSION_ORDER,
-  type SessionId,
-} from "./editor/sessions";
-import {
   defaultPresetFor,
   presetById,
   presetsFor,
@@ -79,6 +97,7 @@ import {
 } from "./editor/operations";
 import {
   cleanProject,
+  deleteMedia,
   download,
   getProject,
   hydrate,
@@ -101,6 +120,33 @@ const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[]
   { value: "21:9", label: "Ultrawide · 21:9" },
 ];
 
+/** Os 7 passos do assistente — um card por vez, sempre nesta ordem. */
+const WIZARD_STEPS = [
+  { id: "importacao", label: "Importação" },
+  { id: "escrita", label: "Escrita" },
+  { id: "cortes", label: "Cortes" },
+  { id: "transicoes", label: "Transições" },
+  { id: "legendas", label: "Legendas" },
+  { id: "audio", label: "Áudio" },
+  { id: "publicacao", label: "Publicação" },
+] as const;
+
+/** O padrão automático de cada sessão automática, como opção selecionada. */
+const AUTO_OPTION: Record<string, { title: string; note: string }> = {
+  transicoes: {
+    title: "Corte seco entre cenas — automático",
+    note: "As cenas são ligadas por corte seco, sem transição aplicada.",
+  },
+  legendas: {
+    title: "Legenda Reel do canal — automático",
+    note: "As falas ganham legenda na tela, no estilo do canal.",
+  },
+  audio: {
+    title: "Áudio original — automático",
+    note: "Sem redução automática de volume durante a fala.",
+  },
+};
+
 export default function App() {
   const [history, dispatch] = useReducer(historyReducer, undefined, () => ({
     present: createEmptyProject(),
@@ -117,36 +163,32 @@ export default function App() {
     [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState(""),
     [saveState, setSaveState] = useState("Carregando…"),
-    [focus, setFocus] = useState(false),
-    // Fase 1: a Biblioteca é um drawer sobre o painel da sessão — aberto
-    // por padrão no computador (é o passo 1 do fluxo: colocar o vídeo),
-    // fechado no celular.
-    [drawer, setDrawer] = useState<"media" | "none">(() =>
-      typeof window === "undefined" ? "none" : window.innerWidth > 768 ? "media" : "none",
-    );
+    [focus, setFocus] = useState(false);
   const [projects, setProjects] = useState<KiroProject[] | null>(null),
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
     [progress, setProgress] = useState<number | null>(null);
+  // Assistente: a tela (landing ou um passo) e o passo atual (0–6).
+  // A tela inicial é a Importação quando o projeto está vazio; com
+  // conteúdo (assets ou beats), a landing — o teste e2e depende disso.
+  const [screen, setScreen] = useState<"landing" | "wizard">("wizard"),
+    [step, setStep] = useState(0),
+    // Para onde o botão "Mídia" volta no segundo clique.
+    returnTo = useRef<{ screen: "landing" | "wizard"; step: number } | null>(
+      null,
+    ),
+    // "Exportar mesmo assim" (check com erros) — vive aqui para o rodapé
+    // do card de Publicação e o botão do corpo usarem a mesma decisão.
+    [exportConfirm, setExportConfirm] = useState(false);
   // Fase 1 — sessões da história, zona segura, clipe selecionado na sessão.
-  const [session, setSession] = useState<SessionId>("escrita"),
-    [presetId, setPresetId] = useState(() =>
+  const [presetId, setPresetId] = useState(() =>
       defaultPresetFor(createEmptyProject().settings).id,
     ),
     [safeZone, setSafeZone] = useState(() =>
       typeof window === "undefined" ? false : window.innerWidth <= 768,
     ),
     [selectedBeatId, setSelectedBeatId] = useState<string | null>(null),
-    [exportSummary, setExportSummary] = useState<ExportSummary | null>(null),
-    // No celular a timeline nasce recolhida, atrás do botão "Ver timeline".
-    [showTimeline, setShowTimeline] = useState(() =>
-      typeof window === "undefined" ? true : window.innerWidth > 768,
-    );
-  const [timelineHeight, setTimelineHeight] = useState(() =>
-      typeof window === "undefined"
-        ? 280
-        : clamp(window.innerHeight * 0.38, 230, 310),
-    );
+    [exportSummary, setExportSummary] = useState<ExportSummary | null>(null);
   const [targetTrack, setTargetTrack] = useState("video-1");
   const abort = useRef<AbortController | null>(null),
     dirty = useRef(false),
@@ -168,6 +210,17 @@ export default function App() {
   const episodeSeconds = story
     ? episodeDuration(story)
     : projectDuration(project);
+  const storyErrors = story
+    ? checkStory(story).filter((i) => i.level === "erro").length
+    : 0;
+  // Quantos clipes da montagem usam cada asset — alimenta o botão de
+  // excluir da biblioteca (0 = pode sair direto).
+  const usageCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const a of project.assets)
+      counts[a.id] = assetUsage(project, a.id).clipIds.length;
+    return counts;
+  }, [project]);
   const enqueueSave = useCallback((p: KiroProject) => {
     const next = saveChain.current.catch(() => {}).then(() => saveProject(p));
     saveChain.current = next;
@@ -177,8 +230,17 @@ export default function App() {
     let alive = true;
     void loadLast()
       .then((p) => {
-        if (alive && p)
-          dispatch({ type: "load", project: ensureStory(p) });
+        if (alive && p) {
+          const withStory = ensureStory(p);
+          dispatch({ type: "load", project: withStory });
+          // Projeto com conteúdo abre na landing (escolher: importar um
+          // vídeo novo ou editar); vazio vai direto para a Importação.
+          if (
+            withStory.assets.length > 0 ||
+            (withStory.story && allBeats(withStory.story).length > 0)
+          )
+            setScreen("landing");
+        }
       })
       .catch((e: Error) => {
         if (alive)
@@ -346,8 +408,8 @@ export default function App() {
     setTime(beatStartTime(story, beatId) ?? found.beat.clip.start);
   };
   const goToBeat = (beatId: string) => {
-    setDrawer("none");
-    setSession("escrita");
+    setScreen("wizard");
+    setStep(1);
     selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
@@ -603,6 +665,55 @@ export default function App() {
       setNotice(error(e));
     }
   };
+
+  // Assistente — navegação entre os passos.
+  const goStep = (n: number) => {
+    setExportConfirm(false);
+    setScreen("wizard");
+    setStep(Math.max(0, Math.min(WIZARD_STEPS.length - 1, n)));
+  };
+  const goHome = () => {
+    returnTo.current = null;
+    setScreen("landing");
+  };
+  /**
+   * "Mídia" (topo, sempre visível): vai para a Importação e, no segundo
+   * clique, volta para onde estava (o passo anterior, ou a landing).
+   */
+  const toggleMedia = () => {
+    if (screen === "wizard" && step === 0) {
+      const back = returnTo.current ?? { screen: "landing" as const, step: 0 };
+      returnTo.current = null;
+      setScreen(back.screen);
+      setStep(back.step);
+      return;
+    }
+    returnTo.current = { screen, step };
+    setScreen("wizard");
+    setStep(0);
+  };
+  /** "Exportar" (topo, sempre visível): vai para a Publicação e abre o diálogo. */
+  const openExportDialog = () => {
+    setPlaying(false);
+    setScreen("wizard");
+    setStep(6);
+    setExportOpen(true);
+  };
+  /**
+   * Exportar a partir do card de Publicação (botão do corpo e botão
+   * primário do rodapé): com erros no check, o primeiro clique só arma a
+   * confirmação ("Exportar mesmo assim"); o segundo abre o diálogo.
+   * O botão "Exportar" do topo abre o diálogo direto (é o fluxo do teste).
+   */
+  const requestExport = () => {
+    if (storyErrors > 0 && !exportConfirm) {
+      setExportConfirm(true);
+      return;
+    }
+    setExportConfirm(false);
+    setPlaying(false);
+    setExportOpen(true);
+  };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (exporting || busy || !loaded || projects || exportOpen) return;
@@ -649,8 +760,8 @@ export default function App() {
           ),
         );
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        // Na sessão Cortes, as setas ↑↓ andam entre os beats.
-        if (session === "cortes" && story) {
+        // No passo Cortes, as setas ↑↓ andam entre os beats.
+        if (screen === "wizard" && step === 2 && story) {
           const beats = allBeats(story);
           const idx = beats.findIndex((b) => b.id === selectedBeatId);
           const next =
@@ -663,16 +774,22 @@ export default function App() {
           }
         }
       } else if (e.key >= "1" && e.key <= "6") {
-        // Atalhos das sessões (1–6): todas as sessões, inclusive as automáticas.
-        const id = SESSION_ORDER[Number(e.key) - 1];
-        if (id) {
-          e.preventDefault();
-          setSession(id);
-        }
-      } else if (e.key === "Enter" && !target.closest("button")) {
-        // Enter avança de sessão (a ordem é fixa: Escrita → Cortes → Publicação).
+        // Atalhos das sessões (1–6): Escrita..Publicação.
         e.preventDefault();
-        setSession((s) => nextSession(s));
+        goStep(Number(e.key));
+      } else if (e.key === "Enter" && !target.closest("button")) {
+        // Enter avança um passo no assistente.
+        if (screen === "wizard") {
+          e.preventDefault();
+          goStep(step + 1);
+        }
+      } else if (e.key === "Escape") {
+        // Esc volta um passo; no primeiro passo, volta para o Início.
+        if (screen === "wizard") {
+          e.preventDefault();
+          if (step > 0) goStep(step - 1);
+          else goHome();
+        }
       } else if (e.key.toLowerCase() === "s" && selected.length) {
         // S divide o beat selecionado no ponto atual (só nas margens do beat).
         e.preventDefault();
@@ -750,6 +867,52 @@ export default function App() {
     setBusy(false);
     void navigator.storage?.persist?.().catch(() => {});
   };
+  /**
+   * Revisão do assistente (2026-12-06) — excluir o vídeo da biblioteca.
+   * Sem uso: tira o asset do projeto e apaga o blob. Em uso (a
+   * confirmação no card já perguntou): corta os beats que usam ele via
+   * `removeBeat` — vão para o registro de cortes, reversível com
+   * Restaurar — e depois exclui o asset.
+   */
+  const deleteAsset = (asset: MediaAsset, removeFromTimeline: boolean) => {
+    const usage = assetUsage(current.current, asset.id);
+    if (usage.clipIds.length > 0 && !removeFromTimeline) return;
+    const warnings: string[] = [];
+    if (usage.beatIds.length > 0 && current.current.story) {
+      let nextStory = current.current.story;
+      for (const beatId of usage.beatIds) {
+        const result = removeBeat(nextStory, beatId, {
+          confirmRequired: true,
+          confirmHook: true,
+          reason: "Vídeo excluído da biblioteca",
+        });
+        if (!result.removed) continue;
+        nextStory = result.story;
+        warnings.push(...result.warnings);
+      }
+      edit((p) => ({
+        ...applyStoryToProject(p, nextStory),
+        assets: p.assets.filter((a) => a.id !== asset.id),
+      }));
+    } else if (usage.clipIds.length > 0) {
+      edit((p) => ({
+        ...removeClips(p, usage.clipIds, false),
+        assets: p.assets.filter((a) => a.id !== asset.id),
+      }));
+    } else {
+      edit((p) => ({
+        ...p,
+        assets: p.assets.filter((a) => a.id !== asset.id),
+      }));
+    }
+    setSelected([]);
+    setSelectedBeatId(null);
+    void deleteMedia(asset.id).catch(() => {});
+    setNotice(
+      `"${asset.name}" excluído da biblioteca.` +
+        (warnings.length ? ` ${warnings.join(" ")}` : ""),
+    );
+  };
   const relink = async (id: string, file: File) => {
     setBusy(true);
     try {
@@ -790,20 +953,42 @@ export default function App() {
     setSelected([]);
     setSelectedBeatId(null);
     setExportSummary(null);
-    setSession("escrita");
+    setExportConfirm(false);
     const withStory = ensureStory(p);
     current.current = withStory;
     dispatch({ type: "load", project: withStory });
     setProjects(null);
     setPresetId(defaultPresetFor(withStory.settings).id);
+    // Retoma onde parou: com beats, direto nos Cortes; vazio, na Importação.
+    const beats = withStory.story ? allBeats(withStory.story).length : 0;
+    setScreen("wizard");
+    setStep(beats ? 2 : 0);
   };
-  const newProject = async () => {
-    try {
-      await switchProject(createEmptyProject());
-      setNotice("Novo projeto criado. O anterior continua em Meus projetos.");
-    } catch (e) {
-      setNotice(error(e));
-    }
+  /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
+  const newEpisode = () => {
+    const s = current.current.story ?? migrateLegacyProject(current.current);
+    const ep = createEpisode(`Episódio ${s.episodes.length + 1}`);
+    ep.scenes[0].episodeId = ep.id;
+    editStory((prev) => ({
+      ...prev,
+      episodes: [...prev.episodes, ep],
+      activeEpisodeId: ep.id,
+    }));
+    setSelected([]);
+    setSelectedBeatId(null);
+    setTime(0);
+    setPlaying(false);
+    setScreen("wizard");
+    setStep(0);
+    setNotice("Novo episódio criado. Importe o vídeo para começar.");
+  };
+  /** Landing → "Editar vídeo": abre a lista de projetos como um card. */
+  const openProjects = () => {
+    setPlaying(false);
+    void enqueueSave(current.current)
+      .then(listProjects)
+      .then(setProjects)
+      .catch((e) => setNotice(error(e)));
   };
   const openFile = async (file?: File) => {
     if (!file) return;
@@ -934,36 +1119,325 @@ export default function App() {
     setPresetId(next.id);
     setResolution(next.resolution);
   };
-  const resizeTimeline = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const origin = e.clientY,
-      old = timelineHeight;
-    const move = (event: PointerEvent) => {
-      setTimelineHeight(
-        clamp(old + origin - event.clientY, 230, window.innerHeight * 0.65),
-      );
-    };
-    const element = e.currentTarget;
-    const stop = () => {
-      element.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-    element.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-    window.addEventListener("pointercancel", stop, { once: true });
+  // Props compartilhadas pelos cards do assistente.
+  const previewProps = {
+    project,
+    time,
+    playing,
+    onTime: setTime,
+    onPlaying: setPlaying,
+    focus,
+    onFocus: () => setFocus((v) => !v),
+    selectedClip: locked ? undefined : selectedClip,
+    onTransform: updateClip,
+    onBegin: begin,
+    onEnd: end,
+    safeZone,
+    onToggleSafeZone: () => setSafeZone((v) => !v),
+    fill: selectedClip?.fit ?? "conter",
+    canFill: !!selectedClip && selectedClip.type === "video",
+    onToggleFill: () => {
+      if (!selectedClip) return;
+      updateClip({
+        fit: selectedClip.fit === "preencher" ? "conter" : "preencher",
+      });
+    },
   };
+  const panelProps = {
+    onUpdateBeat: updateBeat,
+    onUpdateScene: updateScene,
+    onUpdateEpisode: updateEpisodeFields,
+    onAddBeat: addBeatToScene,
+    onAddScene: addSceneToEpisode,
+    onSetHook: setHookBeat,
+    onMoveBeat: moveBeatHandler,
+    onMoveBeatToScene: moveBeatToSceneHandler,
+    onCutBeat: cutBeat,
+    onRestoreCut: restoreCutEntry,
+    onSelectBeat: selectBeat,
+    onGoToBeat: goToBeat,
+    onOpenExport: requestExport,
+    presetId: activePreset.id,
+    aspectRatio: project.settings.aspectRatio,
+    onPresetChange: (id: string) => {
+      const next = presetById(id);
+      setPresetId(next.id);
+      setResolution(next.resolution);
+      updateEpisodeFields({ exportPresetId: next.id });
+    },
+    recordingFormatLabel:
+      format?.extension.toUpperCase() ?? "Indisponível",
+    exportSummary,
+    onCopyCaption: () => void copyCaption(),
+    selectedBeatId,
+    onBegin: begin,
+    onEnd: end,
+    exportConfirm,
+    onExportConfirmChange: setExportConfirm,
+  };
+  const timelineProps = {
+    project,
+    selected,
+    time,
+    onSeek: setTime,
+    onSelect: select,
+    onMove: onTimelineMove,
+    onBegin: begin,
+    onEnd: end,
+    onSplit: divide,
+    onDelete: remove,
+    onDuplicate: duplicate,
+    onUndo: () => historyStep("undo"),
+    onRedo: () => historyStep("redo"),
+    canUndo: !!history.past.length,
+    canRedo: !!history.future.length,
+    onTrack: (id: string, patch: Partial<{ name: string; locked: boolean }>) =>
+      edit((p) => ({
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === id ? { ...t, ...patch } : t,
+        ),
+      })),
+    onAddTrack: (type: "video" | "audio") => {
+      if (current.current.story) {
+        setNotice(
+          "As trilhas são geradas pela história — adicione beats na sessão Escrita.",
+        );
+        return;
+      }
+      const id = crypto.randomUUID();
+      edit((p) => ({
+        ...p,
+        tracks: [
+          ...p.tracks,
+          {
+            id,
+            name: `${type === "audio" ? "Áudio" : "Camada"} ${p.tracks.length + 1}`,
+            type,
+            clips: [],
+          },
+        ],
+      }));
+      setTargetTrack(id);
+    },
+  };
+  /**
+   * Revisão do assistente (2026-12-06) — silenciar uma trilha.
+   * O controle de mudo mora na Timeline, que no assistente vive recolhida
+   * no card de Cortes — mas a prévia do passo Importação também precisa
+   * dele (o teste e2e silencia o Vídeo principal ainda na Importação, e o
+   * `getByRole` do teste só enxerga botões visíveis). É o mesmo `muted`
+   * da trilha, com o mesmo nome acessível; nunca há dois visíveis ao
+   * mesmo tempo (cada um só aparece no seu passo).
+   */
+  const toggleTrackMuted = (id: string) => {
+    edit((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) =>
+        t.id === id ? { ...t, muted: !t.muted } : t,
+      ),
+    }));
+  };
+  const trackMuteRow = (
+    <div className="wizard-track-audio" role="group" aria-label="Áudio das trilhas">
+      {project.tracks
+        .filter((t) => t.type === "video" || t.type === "audio")
+        .map((t) => (
+          <button
+            key={t.id}
+            aria-label={`${t.muted ? "Ativar" : "Silenciar"} ${t.name}`}
+            title={`${t.muted ? "Ativar" : "Silenciar"} ${t.name}`}
+            onClick={() => toggleTrackMuted(t.id)}
+          >
+            {t.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            <span>{`${t.muted ? "Ativar" : "Silenciar"} ${t.name}`}</span>
+          </button>
+        ))}
+    </div>
+  );
+  const stepHead = (i: number, question: string, tip?: string) => (
+    <div className="wizard-card-head">
+      <span className="eyebrow">
+        PASSO {i + 1} DE 7 · {WIZARD_STEPS[i].label.toUpperCase()}
+      </span>
+      <h2>{WIZARD_STEPS[i].label}</h2>
+      <p className="wizard-question">{question}</p>
+      {tip && <p className="panel-tip">{tip}</p>}
+    </div>
+  );
+  const stepFooter = (i: number) => (
+    <div className="wizard-card-footer">
+      <button onClick={() => (i === 0 ? goHome() : goStep(i - 1))}>
+        {i === 0
+          ? "Voltar para Início"
+          : `Voltar para ${WIZARD_STEPS[i - 1].label}`}
+      </button>
+      {i === WIZARD_STEPS.length - 1 ? (
+        <button className="primary" onClick={requestExport}>
+          {exportConfirm && storyErrors > 0
+            ? "Exportar mesmo assim"
+            : "Exportar episódio"}
+        </button>
+      ) : (
+        <button className="primary" onClick={() => goStep(i + 1)}>
+          {`Continuar para ${WIZARD_STEPS[i + 1].label}`}
+        </button>
+      )}
+    </div>
+  );
+  /**
+   * O conteúdo de cada passo. Todos os cards ficam montados no DOM (o
+   * ativo visível, os demais ocultos): a MediaLibrary (Importação) e a
+   * Timeline (Cortes) precisam existir sempre — o teste e2e conta
+   * `.asset-card` e `.clip` depois do reload, na landing. O Preview é
+   * uma instância só por vez e aparece nos passos 0, 1, 2 e 6.
+   */
+  const stepBody = (i: number) => {
+    if (i === 0)
+      return (
+        <>
+          {stepHead(
+            0,
+            "Qual vídeo vamos editar?",
+            "Importe o vídeo e veja ele aqui. Nada vai para a montagem sozinho — você escolhe o que entra com Adicionar.",
+          )}
+          <div className="wizard-field-row">
+            <label>
+              Nome do projeto
+              <input
+                aria-label="Nome do projeto"
+                value={project.name}
+                onFocus={begin}
+                onBlur={end}
+                onChange={(e) => edit((p) => ({ ...p, name: e.target.value }))}
+              />
+            </label>
+            <label className="wizard-format">
+              Formato
+              <select
+                aria-label="Formato do projeto"
+                value={project.settings.aspectRatio}
+                onChange={(e) =>
+                  onAspect(e.target.value as ProjectSettings["aspectRatio"])
+                }
+              >
+                {ASPECT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <MediaLibrary
+            tracks={project.tracks}
+            targetTrack={targetTrack}
+            onTargetTrack={setTargetTrack}
+            assets={project.assets}
+            onImport={importFiles}
+            onAddToTimeline={add}
+            onRelink={relink}
+            busy={busy}
+            onAddText={addText}
+            onImportCaptions={importCaptions}
+            hideTargetTrack={!!story}
+            onDeleteAsset={deleteAsset}
+            assetUsageCount={(id) => usageCounts[id] ?? 0}
+          />
+          <div className="wizard-preview wizard-preview-compact">
+            <Preview {...previewProps} />
+          </div>
+          {trackMuteRow}
+          {stepFooter(0)}
+        </>
+      );
+    if (i === 1)
+      return (
+        <>
+          {stepHead(
+            1,
+            "As falas estão certas? O gancho está nos 2 primeiros segundos?",
+          )}
+          <div className="wizard-preview wizard-preview-compact">
+            <Preview {...previewProps} />
+          </div>
+          {story && (
+            <SessionsPanel story={story} session="escrita" {...panelProps} />
+          )}
+          {stepFooter(1)}
+        </>
+      );
+    if (i === 2)
+      return (
+        <>
+          {stepHead(2, "Este beat é necessário para a cena?")}
+          <div className="wizard-preview">
+            <Preview {...previewProps} />
+          </div>
+          <ClipAdjustments
+            clip={selectedClip}
+            locked={locked}
+            onChange={updateClip}
+            onBegin={begin}
+            onEnd={end}
+          />
+          {story && (
+            <SessionsPanel story={story} session="cortes" {...panelProps} />
+          )}
+          <details className="timeline-details">
+            <summary>Ver timeline</summary>
+            <Timeline {...timelineProps} />
+          </details>
+          {stepFooter(2)}
+        </>
+      );
+    if (i === 3 || i === 4 || i === 5) {
+      const session = (["transicoes", "legendas", "audio"] as const)[i - 3];
+      const option = AUTO_OPTION[session];
+      return (
+        <>
+          {stepHead(i, "O padrão do canal está aplicado?")}
+          <div className="wizard-auto-option">
+            <span className="wizard-auto-check" aria-hidden="true">
+              ✓
+            </span>
+            <div>
+              <strong>{option.title}</strong>
+              <span>{option.note}</span>
+            </div>
+            <span className="wizard-auto-seal">Selecionado</span>
+          </div>
+          {story && (
+            <SessionsPanel story={story} session={session} {...panelProps} />
+          )}
+          {stepFooter(i)}
+        </>
+      );
+    }
+    return (
+      <>
+        {stepHead(6, "O vídeo está pronto para ir ao ar?")}
+        <div className="wizard-preview wizard-preview-hero">
+          <Preview {...previewProps} />
+        </div>
+        {story && (
+          <SessionsPanel story={story} session="publicacao" {...panelProps} />
+        )}
+        {stepFooter(6)}
+      </>
+    );
+  };
+  const stepWidthClass = (i: number) => {
+    if (focus) return "wizard-card-xwide";
+    if (i === 6) return "wizard-card-xwide";
+    if (i === 2) return "wizard-card-wide";
+    return "";
+  };
+
   if (!loaded) return <div className="loading">Abrindo seu estúdio…</div>;
   return (
-    <div
-      className={`app-shell ${focus ? "focus" : ""} ${showTimeline ? "" : "timeline-hidden"}`}
-      style={
-        {
-          "--timeline-height": `${timelineHeight}px`,
-        } as React.CSSProperties
-      }
-    >
-      <header className="topbar" inert={!!projects || exportOpen}>
+    <div className={`wizard-shell ${focus ? "wizard-focus" : ""}`}>
+      <header className="wizard-topbar" inert={!!projects || exportOpen}>
         <div className="brand">
           <span className="brand-mark">K</span>
           <div>
@@ -973,20 +1447,8 @@ export default function App() {
             <small>STUDIO · 0.5</small>
           </div>
         </div>
-        <div className="project-name">
-          <input
-            aria-label="Nome do projeto"
-            value={project.name}
-            onFocus={begin}
-            onBlur={end}
-            onChange={(e) => edit((p) => ({ ...p, name: e.target.value }))}
-          />
-          <small className={saveState === "Falha ao salvar" ? "error" : ""}>
-            {saveState}
-          </small>
-        </div>
         {episode && (
-          <div className="episode-name">
+          <div className="wizard-episode">
             <input
               aria-label="Título do episódio"
               value={episode.title}
@@ -997,49 +1459,25 @@ export default function App() {
             <small>{formatDuration(episodeSeconds)}</small>
           </div>
         )}
-        <label className="topbar-format">
-          Formato
-          <select
-            aria-label="Formato do projeto"
-            value={project.settings.aspectRatio}
-            onChange={(e) =>
-              onAspect(e.target.value as ProjectSettings["aspectRatio"])
-            }
-          >
-            {ASPECT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <small className={saveState === "Falha ao salvar" ? "error" : ""}>
+          {saveState}
+        </small>
+        {screen === "wizard" && (
+          <span className="wizard-step-indicator">
+            Passo {step + 1} de 7 · {WIZARD_STEPS[step].label}
+          </span>
+        )}
         <div className="top-actions">
+          <button onClick={goHome}>
+            <Home size={16} />
+            <span>Início</span>
+          </button>
           <button
-            aria-pressed={drawer === "media"}
-            onClick={() => setDrawer(drawer === "media" ? "none" : "media")}
+            aria-pressed={screen === "wizard" && step === 0}
+            onClick={toggleMedia}
           >
             <Film size={16} />
             <span>Mídia</span>
-          </button>
-          <button
-            onClick={() => void newProject()}
-            disabled={busy || exporting}
-          >
-            <Plus size={16} />
-            <span>Novo</span>
-          </button>
-          <button
-            onClick={() => {
-              setPlaying(false);
-              void enqueueSave(current.current)
-                .then(listProjects)
-                .then(setProjects)
-                .catch((e) => setNotice(error(e)));
-            }}
-            disabled={busy || exporting}
-          >
-            <FolderOpen size={16} />
-            <span>Projetos</span>
           </button>
           <button
             aria-label="Baixar cópia do projeto"
@@ -1051,14 +1489,7 @@ export default function App() {
           </button>
           <button
             className="primary"
-            onClick={() => {
-              // Fase 1: vai para a Publicação (onde está o check) e abre o
-              // diálogo de exportação — o mesmo comportamento do 0.5.
-              setPlaying(false);
-              setDrawer("none");
-              setSession("publicacao");
-              setExportOpen(true);
-            }}
+            onClick={openExportDialog}
             disabled={busy || !projectDuration(project) || exporting}
           >
             <Download size={17} />
@@ -1066,166 +1497,53 @@ export default function App() {
           </button>
         </div>
       </header>
-      {story && (
-        <SessionBar story={story} session={session} onSession={setSession} />
-      )}
-      <main className="stage-layout" inert={exportOpen || !!projects || busy}>
-        <div className="stage-column">
-          <Preview
-            project={project}
-            time={time}
-            playing={playing}
-            onTime={setTime}
-            onPlaying={setPlaying}
-            focus={focus}
-            onFocus={() => setFocus(!focus)}
-            selectedClip={locked ? undefined : selectedClip}
-            onTransform={updateClip}
-            onBegin={begin}
-            onEnd={end}
-            safeZone={safeZone}
-            onToggleSafeZone={() => setSafeZone((v) => !v)}
-            fill={selectedClip?.fit ?? "conter"}
-            canFill={!!selectedClip && selectedClip.type === "video"}
-            onToggleFill={() => {
-              if (!selectedClip) return;
-              updateClip({
-                fit: selectedClip.fit === "preencher" ? "conter" : "preencher",
-              });
-            }}
-          />
-          <ClipAdjustments
-            clip={selectedClip}
-            locked={locked}
-            onChange={updateClip}
-            onBegin={begin}
-            onEnd={end}
-          />
-        </div>
-        <div className="session-column">
-          {story && (
-            <SessionsPanel
-              story={story}
-              session={session}
-              onUpdateBeat={updateBeat}
-              onUpdateScene={updateScene}
-              onUpdateEpisode={updateEpisodeFields}
-              onAddBeat={addBeatToScene}
-              onAddScene={addSceneToEpisode}
-              onSetHook={setHookBeat}
-              onMoveBeat={moveBeatHandler}
-              onMoveBeatToScene={moveBeatToSceneHandler}
-              onCutBeat={cutBeat}
-              onRestoreCut={restoreCutEntry}
-              onSelectBeat={selectBeat}
-              onGoToBeat={goToBeat}
-              onOpenExport={() => {
-                setPlaying(false);
-                setExportOpen(true);
-              }}
-              presetId={activePreset.id}
-              aspectRatio={project.settings.aspectRatio}
-              onPresetChange={(id) => {
-                const next = presetById(id);
-                setPresetId(next.id);
-                setResolution(next.resolution);
-                updateEpisodeFields({ exportPresetId: next.id });
-              }}
-              recordingFormatLabel={
-                format?.extension.toUpperCase() ?? "Indisponível"
-              }
-              exportSummary={exportSummary}
-              onCopyCaption={() => void copyCaption()}
-              selectedBeatId={selectedBeatId}
-              onBegin={begin}
-              onEnd={end}
-            />
+      <main className="wizard-main" inert={exportOpen || !!projects || busy}>
+        <div
+          className={`wizard-landing ${screen === "landing" ? "" : "wizard-hidden"}`}
+        >
+          <span className="eyebrow">KIRO EDITOR · UM CARD POR VEZ</span>
+          <h1>O que vamos fazer agora?</h1>
+          <p>
+            Um passo de cada vez, numa tela só. Importe um vídeo para começar
+            um episódio novo, ou abra um projeto e continue de onde parou.
+          </p>
+          <div className="landing-cards">
+            <button className="landing-card" onClick={newEpisode}>
+              <Upload size={28} />
+              <strong>Importar vídeo</strong>
+              <span>
+                Comece um episódio novo com um vídeo da sua biblioteca.
+              </span>
+            </button>
+            <button className="landing-card" onClick={openProjects}>
+              <FolderOpen size={28} />
+              <strong>Editar vídeo</strong>
+              <span>
+                Abra um projeto salvo neste navegador e continue de onde
+                parou.
+              </span>
+            </button>
+          </div>
+          {episode && (
+            <p className="wizard-landing-current">
+              Projeto atual: <strong>{project.name}</strong> · Episódio{" "}
+              <strong>{episode.title}</strong> ·{" "}
+              {formatDuration(episodeSeconds)}
+            </p>
           )}
         </div>
+        {WIZARD_STEPS.map((meta, i) => (
+          <section
+            key={meta.id}
+            className={`wizard-card ${stepWidthClass(i)} ${
+              screen === "wizard" && step === i ? "" : "wizard-hidden"
+            }`}
+            aria-label={`Passo ${i + 1} de 7: ${meta.label}`}
+          >
+            {stepBody(i)}
+          </section>
+        ))}
       </main>
-      <button
-        className="timeline-toggle"
-        aria-expanded={showTimeline}
-        onClick={() => setShowTimeline((v) => !v)}
-      >
-        {showTimeline ? "Ocultar timeline" : "Ver timeline"}
-      </button>
-      <div
-        className="timeline-resizer"
-        role="separator"
-        aria-label="Altura da timeline"
-        aria-orientation="horizontal"
-        onPointerDown={resizeTimeline}
-      >
-        <span />
-      </div>
-      <div className="timeline-region" inert={exportOpen || !!projects || busy}>
-        <Timeline
-          project={project}
-          selected={selected}
-          time={time}
-          onSeek={setTime}
-          onSelect={select}
-          onMove={onTimelineMove}
-          onBegin={begin}
-          onEnd={end}
-          onSplit={divide}
-          onDelete={remove}
-          onDuplicate={duplicate}
-          onUndo={() => historyStep("undo")}
-          onRedo={() => historyStep("redo")}
-          canUndo={!!history.past.length}
-          canRedo={!!history.future.length}
-          onTrack={(id, patch) =>
-            edit((p) => ({
-              ...p,
-              tracks: p.tracks.map((t) =>
-                t.id === id ? { ...t, ...patch } : t,
-              ),
-            }))
-          }
-          onAddTrack={(type) => {
-            if (current.current.story) {
-              setNotice(
-                "As trilhas são geradas pela história — adicione beats na sessão Escrita.",
-              );
-              return;
-            }
-            const id = crypto.randomUUID();
-            edit((p) => ({
-              ...p,
-              tracks: [
-                ...p.tracks,
-                {
-                  id,
-                  name: `${type === "audio" ? "Áudio" : "Camada"} ${p.tracks.length + 1}`,
-                  type,
-                  clips: [],
-                },
-              ],
-            }));
-            setTargetTrack(id);
-          }}
-        />
-      </div>
-      <div
-        className={`library-drawer ${drawer === "media" ? "open" : "closed"}`}
-        inert={busy || !!projects || exportOpen}
-      >
-        <MediaLibrary
-          tracks={project.tracks}
-          targetTrack={targetTrack}
-          onTargetTrack={setTargetTrack}
-          assets={project.assets}
-          onImport={importFiles}
-          onAddToTimeline={add}
-          onRelink={relink}
-          busy={busy}
-          onAddText={addText}
-          onImportCaptions={importCaptions}
-          hideTargetTrack={!!story}
-        />
-      </div>
       {notice && (
         <div className="notice" role="status">
           <span>{notice}</span>
