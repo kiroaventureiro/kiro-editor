@@ -4,10 +4,13 @@
  * Layout: tela cheia preta (100dvh, sem rolagem da página) → faixa superior
  * fina (marca, episódio, "Salvo neste navegador", "Passo X de 7", Início,
  * Mídia, Exportar) → UM card centralizado por vez, que rola POR DENTRO.
+ * Refinamento 2026-12-06 ("kart" = card): os cards são ROXOS (a cor do
+ * Kiro) e a home é mínima — só o logo, uma linha curta e UM botão para
+ * começar a edição; os projetos existentes ficam num link discreto.
  *
  * Passos (7): 0 Importação → 1 Escrita → 2 Cortes → 3 Transições →
- * 4 Legendas → 5 Áudio → 6 Publicação. A landing ("Início") tem só dois
- * cards grandes: "Importar vídeo" e "Editar vídeo".
+ * 4 Legendas → 5 Áudio → 6 Publicação. Cada card só tem a informação da
+ * sua etapa — nada de excesso.
  *
  * A história continua sendo a fonte da verdade (Fase 0): importar e
  * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
@@ -1299,7 +1302,7 @@ export default function App() {
           {stepHead(
             0,
             "Qual vídeo vamos editar?",
-            "Importe o vídeo e veja ele aqui. Nada vai para a montagem sozinho — você escolhe o que entra com Adicionar.",
+            "Importe o vídeo e veja ele aqui.",
           )}
           <div className="wizard-field-row">
             <label>
@@ -1501,36 +1504,26 @@ export default function App() {
         <div
           className={`wizard-landing ${screen === "landing" ? "" : "wizard-hidden"}`}
         >
-          <span className="eyebrow">KIRO EDITOR · UM CARD POR VEZ</span>
-          <h1>O que vamos fazer agora?</h1>
-          <p>
-            Um passo de cada vez, numa tela só. Importe um vídeo para começar
-            um episódio novo, ou abra um projeto e continue de onde parou.
-          </p>
-          <div className="landing-cards">
-            <button className="landing-card" onClick={newEpisode}>
-              <Upload size={28} />
-              <strong>Importar vídeo</strong>
-              <span>
-                Comece um episódio novo com um vídeo da sua biblioteca.
-              </span>
-            </button>
-            <button className="landing-card" onClick={openProjects}>
-              <FolderOpen size={28} />
-              <strong>Editar vídeo</strong>
-              <span>
-                Abra um projeto salvo neste navegador e continue de onde
-                parou.
-              </span>
-            </button>
+          <div className="landing-logo">
+            <span className="brand-mark">K</span>
+            <strong>
+              KIRO <em>Editor</em>
+            </strong>
           </div>
-          {episode && (
-            <p className="wizard-landing-current">
-              Projeto atual: <strong>{project.name}</strong> · Episódio{" "}
-              <strong>{episode.title}</strong> ·{" "}
-              {formatDuration(episodeSeconds)}
-            </p>
-          )}
+          <p>
+            Edite seu vídeo passo a passo: importe, escreva, corte e
+            publique.
+          </p>
+          <button
+            className="primary landing-start"
+            onClick={newEpisode}
+          >
+            <Upload size={20} />
+            Começar a editar vídeo
+          </button>
+          <button className="landing-existing" onClick={openProjects}>
+            Editar um projeto existente
+          </button>
         </div>
         {WIZARD_STEPS.map((meta, i) => (
           <section

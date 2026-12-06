@@ -409,10 +409,12 @@
 
 /* ============================================================
    KIRO Editor — Fase 1, revisão do assistente (2026-12-06):
-   um card por vez, tela cheia, fundo preto.
+   um card por vez, tela cheia, shell preto.
    Substitui o layout multi-painel (topo + barra de sessões + palco +
    timeline embaixo), que cortava o conteúdo embaixo no laptop: o shell
    é 100dvh sem rolagem de página e cada card rola POR DENTRO.
+   Refinamento 2026-12-06 ("kart" = card): o card é ROXO — a cor do
+   Kiro — e a home é mínima (logo + uma linha + um botão).
    ============================================================ */
 .wizard-shell {
   height: 100dvh;
@@ -484,18 +486,34 @@
   padding: 16px;
   overflow: hidden;
 }
+/* O card é ROXO (a cor do Kiro) com texto claro — é ele que identifica
+   o editor. Dentro do card, --muted e --border viram lavanda, para o
+   texto secundário e as bordas continuarem legíveis sobre o roxo. */
 .wizard-card {
   width: 100%;
   max-width: 760px;
   max-height: 100%;
   overflow-y: auto;
-  background: #121316;
-  border: 1px solid #2a2d33;
+  background: #6d28d9;
+  border: 1px solid #8b5cf6;
   border-radius: 12px;
   padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  color: #f5f3ff;
+  --muted: #ddd6fe;
+  --border: #a78bfa;
+}
+/* O botão principal dentro do card roxo é AMARELO (o amarelo da legenda)
+   — roxo sobre roxo não se enxerga. Fora do card, .primary continua roxo. */
+.wizard-card .primary {
+  background: var(--caption-yellow);
+  border-color: var(--caption-yellow);
+  color: #3b0764;
+}
+.wizard-card .primary:hover {
+  background: #fff7ae;
 }
 .wizard-card-wide {
   max-width: 860px;
@@ -586,11 +604,13 @@
   justify-content: space-between;
   gap: 10px;
   padding: 12px 0 0;
-  background: #121316;
-  border-top: 1px solid #2a2d33;
+  background: #6d28d9;
+  border-top: 1px solid #8b5cf6;
 }
 
-/* Landing: só dois cards grandes. */
+/* Home mínima (refinamento 2026-12-06): só o logo do editor, uma linha
+   curta e UM botão. Os projetos existentes ficam num link discreto
+   abaixo do botão — não polui a tela, mas o caminho continua lá. */
 .wizard-landing {
   width: 100%;
   max-width: 760px;
@@ -598,50 +618,54 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   text-align: center;
   align-items: center;
-}
-.wizard-landing h1 {
-  font-size: 26px;
-  margin: 0;
 }
 .wizard-landing > p {
   color: var(--muted);
   margin: 0;
   max-width: 560px;
 }
-.landing-cards {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  width: 100%;
-}
-.landing-card {
+.landing-logo {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  text-align: left;
-  padding: 20px;
-  min-height: 170px;
-  background: #121316;
-  border: 1px solid #2a2d33;
-  border-radius: 12px;
-  color: inherit;
+  align-items: center;
+  gap: 12px;
 }
-.landing-card:hover {
-  border-color: #8b5cf6;
+.landing-logo .brand-mark {
+  width: 64px;
+  height: 64px;
+  font-size: 40px;
+  border-radius: 16px;
 }
-.landing-card strong {
-  font-size: 18px;
+.landing-logo strong {
+  font-size: 30px;
+  letter-spacing: 0.02em;
 }
-.landing-card span {
-  font-size: 13px;
+.landing-logo strong em {
+  color: var(--caption-yellow);
+  font-style: normal;
+}
+.landing-start {
+  font-size: 16px;
+  padding: 14px 28px;
+  min-height: 52px;
+}
+.landing-existing {
+  background: transparent;
+  border: 0;
   color: var(--muted);
-}
-.wizard-landing-current {
   font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px 8px;
+  min-height: auto;
+}
+.landing-existing:hover {
+  background: transparent;
+  color: #e8ecf2;
+  border-color: transparent;
 }
 
 /* Sessão automática como opção selecionada (não um texto solto). */
@@ -650,7 +674,7 @@
   gap: 10px;
   align-items: flex-start;
   border: 1px solid #22c55e;
-  background: rgba(34, 197, 94, 0.08);
+  background: rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   padding: 12px;
 }
@@ -722,8 +746,8 @@
 }
 
 @media (max-width: 640px) {
-  .landing-cards {
-    grid-template-columns: 1fr;
+  .landing-logo strong {
+    font-size: 24px;
   }
   .wizard-main {
     padding: 12px;
@@ -739,8 +763,5 @@
   }
   .wizard-preview-hero {
     height: min(56vh, 520px);
-  }
-  .wizard-landing h1 {
-    font-size: 22px;
   }
 }
