@@ -126,7 +126,11 @@ try {
   await page.waitForFunction(
     () =>
       Number(
-        document.querySelector('input[aria-label="Posição em segundos"]').value,
+        // Fase 0: o campo exibe o tempo em pt-BR ("4,50"), então a vírgula
+        // precisa virar ponto antes do Number — Number("4,50") é NaN.
+        document
+          .querySelector('input[aria-label="Posição em segundos"]')
+          .value.replace(",", "."),
       ) > 4.5,
     {},
     { timeout: 15000 },
