@@ -16,6 +16,13 @@ interface Props {
   onTransform: (patch: Partial<Clip>) => void;
   onBegin: () => void;
   onEnd: () => void;
+  /** Zona segura (área livre de botões do Instagram/TikTok). Fase 1. */
+  safeZone: boolean;
+  onToggleSafeZone: () => void;
+  /** Enquadramento do clipe selecionado: conter (padrão) ou preencher. Fase 1. */
+  fill: "conter" | "preencher";
+  canFill: boolean;
+  onToggleFill: () => void;
 }
 export default function Preview({
   project,
@@ -29,6 +36,11 @@ export default function Preview({
   onTransform,
   onBegin,
   onEnd,
+  safeZone,
+  onToggleSafeZone,
+  fill,
+  canFill,
+  onToggleFill,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null),
     engine = useRef<Composition | undefined>(undefined),
@@ -183,6 +195,27 @@ export default function Preview({
           {movable && <b className="canvas-hint">Arraste no canvas para posicionar {selectedClip?.type === "text" ? "o texto" : "o vídeo"}</b>}
         </span>
         <div>
+          <button
+            aria-label="Zona segura"
+            aria-pressed={safeZone}
+            title="Mostra a área livre dos botões do Instagram e do TikTok"
+            onClick={onToggleSafeZone}
+          >
+            Zona segura
+          </button>
+          <button
+            aria-label="Enquadramento do clipe"
+            aria-pressed={fill === "preencher"}
+            disabled={!canFill}
+            title={
+              canFill
+                ? "Alterna entre mostrar a mídia inteira (conter) e cobrir o quadro (preencher)"
+                : "Selecione um clipe de vídeo ou imagem para mudar o enquadramento"
+            }
+            onClick={onToggleFill}
+          >
+            {fill === "preencher" ? "Preencher" : "Conter"}
+          </button>
           <select
             aria-label="Qualidade da prévia"
             value={quality}
@@ -256,6 +289,11 @@ export default function Preview({
             }}
           />
           <span className="canvas-label">CANVAS · {project.settings.width}×{project.settings.height}</span>
+          {safeZone && (
+            <div className="safe-zone" aria-hidden="true">
+              <span>Zona segura — aqui nada é coberto pelos botões do app</span>
+            </div>
+          )}
         </div>
         {(!duration || status) && (
           <div className="preview-message">

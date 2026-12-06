@@ -93,6 +93,8 @@ export interface Episode {
   exportPresetId?: string;
   caption?: string;
   hashtags?: string;
+  /** Beat cuja imagem é a capa do episódio (Publicação, Fase 1). */
+  coverBeatId?: string;
 }
 
 export interface CutRecord {
@@ -522,6 +524,408 @@ export function removeScene(
     },
     removed: true,
     warnings,
+  };
+}
+
+/**
+ * Fase 1 — edição da história a partir das sessões.
+ *
+ * A sessão Escrita cria cenas e beats (o roteiro vem antes da mídia: um
+ * beat pode nascer sem mídia, com um clipe placeholder de 3 s, e ganhar o
+ * vídeo depois). A sessão Cortes move beats entre cenas e dentro da cena,
+ * duplica e divide beats. Tudo aqui continua função pura, testável com
+ * `node --test`.
+ */
+
+/** Atualiza campos do episódio (título, legenda, hashtags, capa, preset). */
+export function updateEpisode(
+  story: Story,
+  episodeId: string,
+  patch: Partial<Episode>,
+): Story {
+  return {
+    ...story,
+    episodes: story.episodes.map((e) =>
+      e.id === episodeId ? { ...e, ...patch, id: e.id } : e,
+    ),
+  };
+}
+
+/** Adiciona uma cena vazia ao episódio. */
+export function addScene(
+  story: Story,
+  episodeId: string,
+  title?: string,
+): { story: Story; sceneId: string } {
+  const episode = story.episodes.find((e) => e.id === episodeId);
+  if (!episode) return { story, sceneId: "" };
+  const scene = createScene(episodeId, title ?? `Cena ${episode.scenes.length + 1}`);
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) =>
+        e.id === episodeId ? { ...e, scenes: [...e.scenes, scene] } : e,
+      ),
+    },
+    sceneId: scene.id,
+  };
+}
+
+/**
+ * Adiciona um beat à cena. Sem clipe, nasce um clipe placeholder de vídeo
+ * (3 s, sem mídia) — o beat é roteiro primeiro, mídia depois; na prévia
+ * ele aparece como um trecho preto até receber o vídeo.
+ */
+export function addBeat(
+  story: Story,
+  sceneId: string,
+  opts: { kind?: BeatKind; text?: string; clip?: Clip; duration?: number } = {},
+): { story: Story; beatId: string } {
+  const found = findScene(story, sceneId);
+  if (!found) return { story, beatId: "" };
+  const { scene } = found;
+  const clip: Clip = opts.clip ?? {
+    id: newId(),
+    name: "Beat sem mídia",
+    type: "video",
+    start: 0,
+    duration: opts.duration ?? 3,
+  };
+  const beat: Beat = {
+    id: newId(),
+    sceneId,
+    kind: opts.kind ?? "fala",
+    text: opts.text ?? "",
+    required: false,
+    hook: scene.beats.length === 0 && allBeats(story, found.episode).length === 0,
+    clip,
+  };
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((s) =>
+          s.id === sceneId ? { ...s, beats: [...s.beats, beat] } : s,
+        ),
+      })),
+    },
+    beatId: beat.id,
+  };
+}
+
+/** Marca o beat como gancho do episódio (só um gancho por episódio). */
+export function setHook(story: Story, beatId: string): Story {
+  const found = findBeat(story, beatId);
+  if (!found) return story;
+  const { episode } = found;
+  return {
+    ...story,
+    episodes: story.episodes.map((e) =>
+      e.id === episode.id
+        ? {
+            ...e,
+            hookBeatId: beatId,
+            scenes: e.scenes.map((s) => ({
+              ...s,
+              beats: s.beats.map((b) => ({ ...b, hook: b.id === beatId })),
+            })),
+          }
+        : e,
+    ),
+  };
+}
+
+/** Move o beat um passo dentro da própria cena. */
+export function moveBeat(
+  story: Story,
+  beatId: string,
+  direction: -1 | 1,
+): { story: Story; moved: boolean } {
+  const found = findBeat(story, beatId);
+  if (!found) return { story, moved: false };
+  const { scene, index } = found;
+  const target = index + direction;
+  if (target < 0 || target >= scene.beats.length)
+    return { story, moved: false };
+  const beats = [...scene.beats];
+  [beats[index], beats[target]] = [beats[target], beats[index]];
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((s) =>
+          s.id === scene.id ? { ...s, beats } : s,
+        ),
+      })),
+    },
+    moved: true,
+  };
+}
+
+/** Move o beat para a cena anterior (-1) ou seguinte (+1). */
+export function moveBeatToScene(
+  story: Story,
+  beatId: string,
+  direction: -1 | 1,
+): { story: Story; moved: boolean } {
+  const found = findBeat(story, beatId);
+  if (!found) return { story, moved: false };
+  const { episode, scene, beat } = found;
+  const sceneIndex = episode.scenes.findIndex((s) => s.id === scene.id);
+  const targetIndex = sceneIndex + direction;
+  if (targetIndex < 0 || targetIndex >= episode.scenes.length)
+    return { story, moved: false };
+  const targetScene = episode.scenes[targetIndex];
+  const movedBeat: Beat = { ...beat, sceneId: targetScene.id };
+  const nextScenes = episode.scenes.map((s) => {
+    if (s.id === scene.id)
+      return { ...s, beats: s.beats.filter((b) => b.id !== beatId) };
+    if (s.id === targetScene.id)
+      return {
+        ...s,
+        beats:
+          direction === 1
+            ? [...s.beats, movedBeat]
+            : [movedBeat, ...s.beats],
+      };
+    return s;
+  });
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) =>
+        e.id === episode.id ? { ...e, scenes: nextScenes } : e,
+      ),
+    },
+    moved: true,
+  };
+}
+
+/** Duplica o beat (com cópia do clipe) logo depois do original. O gancho não é duplicado. */
+export function duplicateBeat(
+  story: Story,
+  beatId: string,
+): { story: Story; beatId: string } {
+  const found = findBeat(story, beatId);
+  if (!found) return { story, beatId: "" };
+  const { scene, beat, index } = found;
+  const copy: Beat = {
+    ...JSON.parse(JSON.stringify(beat)) as Beat,
+    id: newId(),
+    hook: false,
+    clip: { ...beat.clip, id: newId() },
+  };
+  const beats = [...scene.beats];
+  beats.splice(index + 1, 0, copy);
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((s) =>
+          s.id === scene.id ? { ...s, beats } : s,
+        ),
+      })),
+    },
+    beatId: copy.id,
+  };
+}
+
+/**
+ * Início do clipe do beat na timeline (em segundos), seguindo a mesma
+ * regra de geração da timeline: um cursor por tipo de trilha.
+ */
+export function beatStartTime(story: Story, beatId: string): number | undefined {
+  const found = findBeat(story, beatId);
+  if (!found) return undefined;
+  const { episode } = found;
+  const cursor = new Map<TrackType, number>();
+  for (const scene of episode.scenes) {
+    for (const beat of scene.beats) {
+      const type = beat.clip.type;
+      const start = (cursor.get(type) ?? 0) + (beat.gapBefore ?? 0);
+      if (beat.id === beatId) return start;
+      cursor.set(type, start + beat.clip.duration);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Divide o beat em dois, no tempo da timeline (`atTime`).
+ * Regra 2 (cauda da palavra): o corte não pode cair dentro da fala
+ * marcada (speechStart..speechEnd); o primeiro beat fica com o texto e a
+ * legenda, o segundo nasce com o texto vazio para ser escrito na Escrita.
+ */
+export function splitBeat(
+  story: Story,
+  beatId: string,
+  atTime: number,
+): { story: Story; beatId: string; reason?: string } {
+  const found = findBeat(story, beatId);
+  if (!found) return { story, beatId: "", reason: "Beat não encontrado." };
+  const { scene, beat, index } = found;
+  const start = beatStartTime(story, beatId);
+  if (start === undefined)
+    return { story, beatId: "", reason: "Beat não encontrado." };
+  const offset = atTime - start;
+  const duration = beat.clip.duration;
+  if (offset <= 0.2 || offset >= duration - 0.2)
+    return {
+      story,
+      beatId: "",
+      reason: "Divida o beat mais perto do meio — muito perto da borda, o corte não faz sentido.",
+    };
+  if (
+    beat.speechStart !== undefined &&
+    beat.speechEnd !== undefined &&
+    offset > beat.speechStart - 0.05 &&
+    offset < beat.speechEnd + 0.05
+  )
+    return {
+      story,
+      beatId: "",
+      reason: `O corte cairia no meio da fala ("${beat.text.trim().split(/\s+/).slice(-3).join(" ")}"). Divida só nas margens sem fala.`,
+    };
+  const speed = beat.clip.speed ?? 1;
+  const sourceIn = beat.clip.sourceIn ?? 0;
+  const firstClip: Clip = {
+    ...beat.clip,
+    duration: offset,
+    sourceOut:
+      beat.clip.sourceOut !== undefined
+        ? sourceIn + offset * speed
+        : undefined,
+  };
+  const secondClip: Clip = {
+    ...beat.clip,
+    id: newId(),
+    duration: duration - offset,
+    sourceIn: sourceIn + offset * speed,
+  };
+  const first: Beat = { ...beat, clip: firstClip };
+  if (first.caption && first.caption.startOffset !== undefined) {
+    const captionEnd =
+      (first.caption.startOffset ?? 0) + (first.caption.duration ?? duration);
+    if (captionEnd > offset)
+      first.caption = {
+        ...first.caption,
+        duration: Math.max(0.5, offset - (first.caption.startOffset ?? 0)),
+      };
+  }
+  if (first.speechEnd !== undefined && first.speechEnd > offset)
+    first.speechEnd = offset;
+  const second: Beat = {
+    ...JSON.parse(JSON.stringify(beat)) as Beat,
+    id: newId(),
+    text: "",
+    required: false,
+    hook: false,
+    clip: secondClip,
+    gapBefore: 0,
+    speechStart: undefined,
+    speechEnd: undefined,
+    caption: null,
+  };
+  const beats = [...scene.beats];
+  beats.splice(index, 1, first, second);
+  return {
+    story: {
+      ...story,
+      episodes: story.episodes.map((e) => ({
+        ...e,
+        scenes: e.scenes.map((s) =>
+          s.id === scene.id ? { ...s, beats } : s,
+        ),
+      })),
+    },
+    beatId: second.id,
+  };
+}
+
+/**
+ * Atualiza campos do clipe de um beat (transformação, volume, velocidade,
+ * fades, notas). O `start` é gerado pela timeline e nunca é alterado aqui.
+ */
+export function updateBeatClip(
+  story: Story,
+  clipId: string,
+  patch: Partial<Clip>,
+): Story {
+  const found = findBeatByClip(story, clipId);
+  if (!found) return story;
+  const { beat } = found;
+  const { start: _ignored, id: _ignoredId, ...rest } = patch;
+  return replaceBeat(story, {
+    ...beat,
+    clip: { ...beat.clip, ...rest },
+  });
+}
+
+/**
+ * Anexa um clipe de legenda (SRT importado) ao beat que ele cobre no
+ * tempo — a legenda é fala real, então dela derivam speechStart/speechEnd
+ * (regra 2). Sem beat correspondente, vira um beat de texto no fim da
+ * última cena. Devolve `attached` quando achou o beat.
+ */
+export function attachCaptionClip(
+  story: Story,
+  clip: Clip,
+): { story: Story; attached: boolean } {
+  const episode = activeEpisode(story);
+  const cursor = new Map<TrackType, number>();
+  for (const scene of episode.scenes) {
+    for (const beat of scene.beats) {
+      const type = beat.clip.type;
+      const start = (cursor.get(type) ?? 0) + (beat.gapBefore ?? 0);
+      cursor.set(type, start + beat.clip.duration);
+      if (type === "text") continue;
+      const end = start + beat.clip.duration;
+      if (clip.start < end && clip.start + clip.duration > start) {
+        const updated: Beat = {
+          ...beat,
+          caption: {
+            text: clip.text ?? clip.name,
+            styleId: "reel",
+            startOffset: Math.max(0, clip.start - start),
+            duration: clip.duration,
+          },
+          speechStart: Math.max(0, clip.start - start),
+          speechEnd: Math.min(
+            beat.clip.duration,
+            Math.max(0, clip.start + clip.duration - start),
+          ),
+        };
+        return { story: replaceBeat(story, updated), attached: true };
+      }
+    }
+  }
+  // Sem beat: vira beat de texto na última cena, preservando a posição.
+  const lastScene = episode.scenes[episode.scenes.length - 1];
+  if (!lastScene) return { story, attached: false };
+  const textCursor = (() => {
+    let cursor = 0;
+    for (const scene of episode.scenes)
+      for (const beat of scene.beats)
+        if (beat.clip.type === "text")
+          cursor += (beat.gapBefore ?? 0) + beat.clip.duration;
+    return cursor;
+  })();
+  const added = addBeat(story, lastScene.id, {
+    kind: "texto",
+    text: clip.text ?? clip.name,
+    clip: { ...clip },
+  });
+  const created = findBeat(added.story, added.beatId);
+  if (!created) return { story: added.story, attached: false };
+  return {
+    story: replaceBeat(added.story, {
+      ...created.beat,
+      gapBefore: Math.max(0, clip.start - textCursor),
+    }),
+    attached: false,
   };
 }
 

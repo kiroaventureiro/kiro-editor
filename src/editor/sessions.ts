@@ -25,6 +25,8 @@ export interface SessionMeta {
   /** false nesta fase: a sessão existe como padrão automático. */
   available: boolean;
   autoNote?: string;
+  /** O que a sessão vai decidir na Fase 2. */
+  autoFuture?: string;
 }
 
 export const SESSION_ORDER: SessionId[] = [
@@ -45,6 +47,7 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
     shortcut: "3",
     available: false,
     autoNote: "Corte seco entre cenas (padrão automático nesta fase).",
+    autoFuture: "Na Fase 2 você escolhe a transição de cada cena (dissolve, slide, zoom) e a duração.",
   },
   legendas: {
     id: "legendas",
@@ -52,6 +55,7 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
     shortcut: "4",
     available: false,
     autoNote: "Legenda Reel do canal, aplicada às falas (padrão automático).",
+    autoFuture: "Na Fase 2 a transcrição automática preenche as falas e você ajusta palavra por palavra.",
   },
   audio: {
     id: "audio",
@@ -59,6 +63,7 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
     shortcut: "5",
     available: false,
     autoNote: "Áudio original, sem redução automática (padrão automático).",
+    autoFuture: "Na Fase 2: música de fundo com ducking durante a fala, normalização de volume e fades.",
   },
   publicacao: { id: "publicacao", label: "Publicação", shortcut: "6", available: true },
 };

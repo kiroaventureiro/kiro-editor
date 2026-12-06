@@ -1,0 +1,746 @@
+/* KIRO Editor — Fase 1: design das sessões.
+   Layout guiado (topo → barra de sessões → canvas + painel → timeline
+   gerada) e identidade neutra com acento Kiro (roxo escuro + amarelo da
+   legenda). Importado depois de studio.css e studio-refinements.css. */
+:root {
+  --accent: #8b5cf6;
+  --accent-strong: #7c3aed;
+  --caption-yellow: #ffe14d;
+  --topbar-height: 64px;
+  --sessionbar-height: 48px;
+}
+
+/* Identidade Kiro: o acento vira roxo; textos sobre roxo viram brancos. */
+.brand-mark {
+  color: #fff;
+}
+.primary {
+  color: #fff;
+}
+.primary:hover {
+  background: var(--accent-strong);
+}
+.active {
+  border-color: #8b5cf6;
+  color: #ddd6fe;
+  background: #2a2140;
+}
+.transport .play {
+  color: #fff;
+}
+
+/* Grade do app: topo → barra de sessões → palco → (botão mobile) →
+   resizer → timeline. */
+.app-shell {
+  grid-template-rows: var(--topbar-height) var(--sessionbar-height) minmax(
+      0,
+      1fr
+    ) auto 8px var(--timeline-height);
+}
+
+/* Topo Fase 1: projeto, episódio, formato, Biblioteca, Exportar. */
+.topbar {
+  gap: 14px;
+  padding: 8px 16px;
+}
+.episode-name {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.episode-name input {
+  font-weight: 600;
+  border-color: transparent;
+  background: transparent;
+  text-align: center;
+  max-width: 100%;
+  padding: 3px 8px;
+  width: 280px;
+}
+.episode-name small {
+  font-size: 11px;
+}
+.topbar-format {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.topbar-format select {
+  padding: 6px;
+}
+
+/* Barra de sessões: filha direta do app-shell, sempre visível. */
+.session-bar {
+  margin-bottom: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #15181d;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.session-tab {
+  flex-shrink: 0;
+}
+.session-tab.status-auto {
+  opacity: 0.85;
+}
+.session-auto-seal {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* Palco: canvas à esquerda, painel da sessão à direita. */
+.stage-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  min-height: 0;
+  overflow: hidden;
+}
+.stage-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.session-column {
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+/* Painel de sessões dentro da coluna (a coluna já rola). */
+.sessions-panel {
+  border-top: 0;
+  max-height: none;
+  overflow-y: visible;
+}
+
+/* Beats na coluna estreita: um cartão por beat, empilhado. */
+.beat-row {
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.beat-row textarea {
+  min-width: 0;
+}
+.beat-row-top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.beat-row-top select {
+  padding: 5px;
+}
+.beat-duration {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+.beat-warning {
+  color: #f59e0b;
+  font-size: 12px;
+  margin: 0;
+}
+.beat-warning button {
+  min-height: 0;
+  padding: 2px 8px;
+}
+.beat-speech {
+  color: var(--muted);
+}
+.beat-caption-label {
+  font-size: 12px;
+}
+.beat-selected {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.4);
+}
+.hook-on {
+  border-color: var(--caption-yellow);
+  color: var(--caption-yellow);
+}
+.beat-card {
+  flex-direction: column;
+  align-items: stretch;
+}
+.beat-actions {
+  flex-wrap: wrap;
+}
+.cut-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cut-confirm-text {
+  color: #fca5a5;
+  font-size: 12px;
+}
+.cut-confirm input {
+  padding: 6px;
+}
+
+/* Publicação. */
+.field-hint {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.cover-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.cover-option {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  min-height: 0;
+  padding: 6px 10px;
+}
+.cover-option.active {
+  border-color: #8b5cf6;
+  background: rgba(139, 92, 246, 0.15);
+}
+.export-summary {
+  border: 1px solid #22c55e;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.export-summary p {
+  margin: 0;
+}
+
+/* Drawer da Biblioteca — sobre o painel da sessão, à direita. */
+.library-drawer {
+  position: fixed;
+  top: calc(var(--topbar-height) + var(--sessionbar-height));
+  right: 0;
+  bottom: var(--timeline-height);
+  width: min(420px, 94vw);
+  z-index: 40;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+}
+.library-drawer.closed {
+  visibility: hidden;
+  pointer-events: none;
+}
+.library-drawer .media-panel {
+  min-height: 100%;
+}
+.library-actions {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.library-actions .button-like {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #20242b;
+  color: #e8ecf2;
+  padding: 8px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  min-height: 34px;
+}
+.library-actions .button-like:hover {
+  background: #2c323c;
+  border-color: #55606d;
+}
+
+/* Zona segura no canvas. */
+.canvas-shell {
+  position: relative;
+}
+.safe-zone {
+  position: absolute;
+  inset: 12% 8% 22% 8%;
+  border: 2px dashed var(--caption-yellow);
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+.safe-zone span {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #101215;
+  color: var(--caption-yellow);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+/* Ajustes do clipe sob o canvas (o Inspector sumiu). */
+.clip-adjustments {
+  margin: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.clip-adjustments summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.clip-adjustments-body {
+  border: 0;
+  padding: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.clip-adjustments-body .control {
+  margin-bottom: 0;
+}
+
+/* Botão "Ver timeline" — só no celular. */
+.timeline-toggle {
+  display: none;
+}
+
+/* Modo foco: só o canvas. */
+.focus .stage-layout {
+  grid-template-columns: 1fr;
+}
+.focus .session-column,
+.focus .library-drawer,
+.focus .session-bar {
+  display: none;
+}
+
+@media (max-width: 1150px) {
+  .app-shell {
+    grid-template-rows: auto var(--sessionbar-height) minmax(0, 1fr) auto 8px
+      var(--timeline-height);
+  }
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .stage-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  }
+}
+
+@media (max-height: 720px) and (min-width: 851px) {
+  .app-shell {
+    grid-template-rows: 54px 40px minmax(210px, 1fr) auto 8px
+      var(--timeline-height);
+  }
+}
+
+@media (max-width: 850px) {
+  .app-shell {
+    grid-template-rows: auto auto minmax(0, 1fr) auto 8px
+      var(--timeline-height);
+  }
+  .app-shell.timeline-hidden {
+    grid-template-rows: auto auto minmax(0, 1fr) auto 0 0;
+  }
+  .app-shell.timeline-hidden .timeline-resizer,
+  .app-shell.timeline-hidden .timeline-region {
+    display: none;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 8px 12px;
+  }
+  .brand {
+    min-width: 0;
+  }
+  .project-name,
+  .episode-name {
+    min-width: 0;
+  }
+  .project-name input,
+  .episode-name input {
+    width: 100%;
+  }
+  .stage-layout {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .stage-column {
+    overflow: visible;
+    flex-shrink: 0;
+  }
+  .session-column {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    overflow: visible;
+  }
+  .timeline-toggle {
+    display: block;
+    margin: 4px 8px;
+  }
+  .library-drawer {
+    top: 0;
+    bottom: 0;
+    width: min(420px, 100vw);
+  }
+}
+
+/* ============================================================
+   KIRO Editor — Fase 1, revisão do assistente (2026-12-06):
+   um card por vez, tela cheia, fundo preto.
+   Substitui o layout multi-painel (topo + barra de sessões + palco +
+   timeline embaixo), que cortava o conteúdo embaixo no laptop: o shell
+   é 100dvh sem rolagem de página e cada card rola POR DENTRO.
+   ============================================================ */
+.wizard-shell {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  color: #e8ecf2;
+  overflow: hidden;
+}
+.wizard-hidden {
+  display: none !important;
+}
+
+/* Faixa superior fina: marca, episódio, salvamento, passo, ações. */
+.wizard-topbar {
+  flex: 0 0 auto;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px 14px;
+  background: #0b0c0e;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.wizard-topbar > small {
+  font-size: 12px;
+  color: #22c55e;
+  white-space: nowrap;
+}
+.wizard-topbar > small.error {
+  color: #f87171;
+}
+.wizard-episode {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.wizard-episode input {
+  font-weight: 600;
+  border-color: transparent;
+  background: transparent;
+  text-align: center;
+  width: 100%;
+  max-width: 320px;
+  padding: 3px 8px;
+}
+.wizard-episode small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.wizard-step-indicator {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wizard-topbar .top-actions {
+  margin-left: auto;
+}
+
+/* Área central: um card por vez, centralizado. */
+.wizard-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: hidden;
+}
+.wizard-card {
+  width: 100%;
+  max-width: 760px;
+  max-height: 100%;
+  overflow-y: auto;
+  background: #121316;
+  border: 1px solid #2a2d33;
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wizard-card-wide {
+  max-width: 860px;
+}
+.wizard-card-xwide {
+  max-width: 1120px;
+}
+.wizard-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wizard-card-head h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.wizard-question {
+  color: var(--muted);
+  margin: 0;
+}
+/* A Biblioteca e o painel de sessão vivem dentro do card: sem painel
+   duplo e sem rolagem interna própria — quem rola é o card. */
+.wizard-card .media-panel {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+.wizard-card .sessions-panel {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.wizard-card .clip-adjustments {
+  margin: 0;
+}
+.wizard-field-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wizard-field-row label {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.wizard-field-row input,
+.wizard-field-row select {
+  width: 100%;
+}
+/* A prévia dentro do card: altura fixa, o canvas 9:16 cabe inteiro. */
+.wizard-preview {
+  height: 420px;
+  flex-shrink: 0;
+}
+.wizard-preview-compact {
+  height: min(44vh, 400px);
+}
+.wizard-preview-hero {
+  height: min(62vh, 680px);
+}
+.wizard-preview > .preview-wrap {
+  height: 100%;
+}
+/* Áudio das trilhas sob a prévia (o mudo da Timeline, visível já na
+   Importação — ver App.tsx). */
+.wizard-track-audio {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wizard-track-audio button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Rodapé do card: sempre visível (grudado embaixo enquanto o card rola). */
+.wizard-card-footer {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0 0;
+  background: #121316;
+  border-top: 1px solid #2a2d33;
+}
+
+/* Landing: só dois cards grandes. */
+.wizard-landing {
+  width: 100%;
+  max-width: 760px;
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+  align-items: center;
+}
+.wizard-landing h1 {
+  font-size: 26px;
+  margin: 0;
+}
+.wizard-landing > p {
+  color: var(--muted);
+  margin: 0;
+  max-width: 560px;
+}
+.landing-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  width: 100%;
+}
+.landing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  padding: 20px;
+  min-height: 170px;
+  background: #121316;
+  border: 1px solid #2a2d33;
+  border-radius: 12px;
+  color: inherit;
+}
+.landing-card:hover {
+  border-color: #8b5cf6;
+}
+.landing-card strong {
+  font-size: 18px;
+}
+.landing-card span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.wizard-landing-current {
+  font-size: 13px;
+}
+
+/* Sessão automática como opção selecionada (não um texto solto). */
+.wizard-auto-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid #22c55e;
+  background: rgba(34, 197, 94, 0.08);
+  border-radius: 10px;
+  padding: 12px;
+}
+.wizard-auto-option > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wizard-auto-option > div span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.wizard-auto-check {
+  color: #22c55e;
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.wizard-auto-seal {
+  margin-left: auto;
+  color: #22c55e;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Timeline gerada: visão recolhida dentro do card de Cortes. */
+.timeline-details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.timeline-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+/* Excluir vídeo da biblioteca (revisão do assistente). */
+.asset-card {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+}
+.asset-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.asset-delete {
+  color: #f87171;
+}
+.asset-delete:hover {
+  border-color: #f87171;
+}
+.asset-delete-confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.asset-delete-confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .landing-cards {
+    grid-template-columns: 1fr;
+  }
+  .wizard-main {
+    padding: 12px;
+  }
+  .wizard-card {
+    padding: 14px;
+  }
+  .wizard-preview-compact {
+    height: min(40vh, 320px);
+  }
+  .wizard-preview {
+    height: 360px;
+  }
+  .wizard-preview-hero {
+    height: min(56vh, 520px);
+  }
+  .wizard-landing h1 {
+    font-size: 22px;
+  }
+}
