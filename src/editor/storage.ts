@@ -2,31 +2,64 @@ import type { KiroProject, MediaAsset } from "./types";
 const LAST = "kiro-editor-last-project";
 const urls = new Map<string, string>();
 let connection: Promise<IDBDatabase> | undefined;
-function db() {
-  return (connection ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("kiro-editor", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("projects", { keyPath: "id" });
-      request.result.createObjectStore("media");
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  }));
+function db(): Promise<IDBDatabase> {
+  if (!connection) {
+    const opened = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("kiro-editor", 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("projects", { keyPath: "id" });
+        request.result.createObjectStore("media");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    connection = opened;
+    // A conexão pode fechar no meio do uso (a aba hiberna, o navegador
+    // fecha o banco): sem este reset, toda transação seguinte falha com
+    // "The database connection is closing" e o app avisa que o
+    // armazenamento está indisponível.
+    void opened.then((database) => {
+      database.onclose = () => {
+        if (connection === opened) connection = undefined;
+      };
+      database.onversionchange = () => {
+        database.close();
+        if (connection === opened) connection = undefined;
+      };
+    });
+  }
+  return connection;
 }
 async function run<T>(
   store: string,
   mode: IDBTransactionMode,
   task: (s: IDBObjectStore) => IDBRequest<T>,
+  retried = false,
 ): Promise<T> {
   const database = await db();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(store, mode);
-    const request = task(transaction.objectStore(store));
-    transaction.oncomplete = () => resolve(request.result);
-    transaction.onerror = () => reject(transaction.error ?? request.error);
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Gravação interrompida."));
-  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = database.transaction(store, mode);
+      const request = task(transaction.objectStore(store));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onerror = () => reject(transaction.error ?? request.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Gravação interrompida."));
+    });
+  } catch (e) {
+    // A conexão fechou entre o db() e a transação: reabre o banco e
+    // tenta mais uma vez (put/get/delete com a mesma chave são
+    // idempotentes, então o retry é seguro).
+    if (
+      !retried &&
+      e instanceof DOMException &&
+      e.name === "InvalidStateError"
+    ) {
+      connection = undefined;
+      return run(store, mode, task, true);
+    }
+    throw e;
+  }
 }
 export function cleanProject(p: KiroProject): KiroProject {
   return { ...p, assets: p.assets.map((a) => ({ ...a, path: "" })) };
@@ -224,6 +257,29 @@ export function validateProject(value: unknown): KiroProject {
     })),
   };
 }
+/**
+ * HEVC (.mov de iPhone) pode não reproduzir bem neste aparelho: avisa na
+ * importação em vez de falhar em silêncio na prévia. `canPlayHevc` é
+ * injetável para teste (no navegador, canPlayType de hvc1).
+ */
+export function hevcWarningFor(
+  file: Pick<File, "name" | "type">,
+  canPlayHevc?: () => boolean,
+): string | null {
+  const name = file.name.toLowerCase();
+  const likelyHevc =
+    name.endsWith(".mov") || file.type === "video/quicktime";
+  if (!likelyHevc) return null;
+  const plays =
+    canPlayHevc !== undefined
+      ? canPlayHevc()
+      : typeof document !== "undefined" &&
+        document
+          .createElement("video")
+          .canPlayType('video/mp4; codecs="hvc1.1.6.L123.00"') !== "";
+  if (plays) return null;
+  return "Este vídeo é HEVC (.mov) e pode não reproduzir bem neste aparelho — prefira MP4 (H.264).";
+}
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");
@@ -338,6 +394,13 @@ export async function inspectFile(
         } finally {
           await context.close();
         }
+      }
+      // HEVC (.mov de iPhone): avisa na importação quando o aparelho não
+      // reproduz o codec — em vez de o vídeo importar e depois congelar
+      // na prévia sem explicação.
+      if (type === "video") {
+        const warning = hevcWarningFor(file);
+        if (warning) result.warning = warning;
       }
       return result;
     } finally {

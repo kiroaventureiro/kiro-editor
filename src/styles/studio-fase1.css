@@ -1,16 +1,40 @@
 /* KIRO Editor — Fase 1: design das sessões.
    Layout guiado (topo → barra de sessões → canvas + painel → timeline
-   gerada) e identidade neutra com acento Kiro (roxo escuro + amarelo da
-   legenda). Importado depois de studio.css e studio-refinements.css. */
+   gerada) e identidade H1 (violeta & laranja âmbar, vidro em toda a
+   estrutura). Importado depois de studio.css e studio-refinements.css. */
 :root {
-  --accent: #8b5cf6;
-  --accent-strong: #7c3aed;
-  --caption-yellow: #ffe14d;
+  --accent: #ff8a1e;
+  --accent-strong: #ff6a00;
+  --accent-gradient: linear-gradient(135deg, #ff9a3c, #ff6a00);
+  --accent-soft: #ffb25e;
+  --caption-yellow: #ffb25e;
   --topbar-height: 64px;
   --sessionbar-height: 48px;
+  /* H1 — vidro sobre o degradê violeta (#23234F → #17173A → #10102A).
+     O vidro é translúcido e fosco: o fundo aparece desfocado por trás
+     (backdrop-filter), com borda clara e brilho interno no topo. O
+     blur é moderado (18 px nas superfícies principais, 12 px nas de
+     apoio) para não pesar no celular; o texto fica sobre vidro mais
+     opaco onde precisa de contraste. */
+  --glass-bg: rgba(35, 35, 77, 0.55);
+  --glass-bg-strong: rgba(35, 35, 77, 0.78);
+  --glass-input: rgba(46, 46, 99, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-edge: #3d3d78;
+  --glass-blur: blur(18px) saturate(140%);
+  --glass-blur-soft: blur(12px) saturate(130%);
+  --glass-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+  --ink: #ffffff;
+  --muted: #b9b9d9;
+}
+html {
+  background: #10102a;
+}
+body {
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-/* Identidade Kiro: o acento vira roxo; textos sobre roxo viram brancos. */
+/* Identidade H1: o acento vira laranja âmbar; textos sobre o botão viram brancos. */
 .brand-mark {
   color: #fff;
 }
@@ -21,9 +45,9 @@
   background: var(--accent-strong);
 }
 .active {
-  border-color: #8b5cf6;
-  color: #ddd6fe;
-  background: #2a2140;
+  border-color: #ff8a1e;
+  color: #ffd9b3;
+  background: rgba(255, 138, 30, 0.14);
 }
 .transport .play {
   color: #fff;
@@ -163,12 +187,14 @@
   font-size: 12px;
 }
 .beat-selected {
-  border-color: #8b5cf6;
-  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.4);
+  border-color: #ff9a3c;
+  box-shadow:
+    0 0 0 1px rgba(255, 154, 60, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .hook-on {
-  border-color: var(--caption-yellow);
-  color: var(--caption-yellow);
+  border-color: var(--accent-soft);
+  color: var(--accent-soft);
 }
 .beat-card {
   flex-direction: column;
@@ -210,8 +236,8 @@
   padding: 6px 10px;
 }
 .cover-option.active {
-  border-color: #8b5cf6;
-  background: rgba(139, 92, 246, 0.15);
+  border-color: #ff9a3c;
+  background: rgba(255, 154, 60, 0.14);
 }
 .export-summary {
   border: 1px solid #22c55e;
@@ -253,7 +279,7 @@
 .safe-zone {
   position: absolute;
   inset: 12% 8% 22% 8%;
-  border: 2px dashed var(--caption-yellow);
+  border: 2px dashed var(--accent-soft);
   border-radius: 8px;
   pointer-events: none;
   z-index: 2;
@@ -263,8 +289,8 @@
   top: -10px;
   left: 50%;
   transform: translateX(-50%);
-  background: #101215;
-  color: var(--caption-yellow);
+  background: #10102a;
+  color: var(--accent-soft);
   font-size: 10px;
   padding: 2px 6px;
   border-radius: 4px;
@@ -383,21 +409,44 @@
 }
 
 /* ============================================================
-   KIRO Editor — Fase 1, revisão do assistente (2026-12-06):
-   um card por vez, tela cheia, shell preto.
-   Substitui o layout multi-painel (topo + barra de sessões + palco +
-   timeline embaixo), que cortava o conteúdo embaixo no laptop: o shell
-   é 100dvh sem rolagem de página e cada card rola POR DENTRO.
-   Refinamento 2026-12-06 ("kart" = card): o card é ROXO — a cor do
-   Kiro — e a home é mínima (logo + uma linha + um botão).
+   KIRO Editor — Fase 1, design H1 (2026-12-06, escolhido pelo Renato):
+   Violeta & Laranja Âmbar, VIDRO EM TODA A ESTRUTURA (glassmorphism,
+   tipo Instagram).
+   - Fundo: degradê violeta-azul #23234F → #17173A → #10102A, com dois
+     brilhos ambientes suaves — é ele que aparece desfocado através
+     do vidro em todas as telas.
+   - O card é VIDRO: superfície translúcida fosca (backdrop-filter:
+     blur), sombra forte deslocada, borda clara e brilho interno no
+     topo. O mesmo vidro — mesma opacidade, blur e borda — em todos
+     os painéis, barras e elementos de apoio: home, Importação,
+     Legendas, Cortes, Transições, Áudio, Publicação, modais e avisos.
+   - Botão principal: degradê laranja #FF9A3C → #FF6A00, SÓLIDO e
+     cheio, alto, texto branco ExtraBold — o ponto de contraste. O
+     laranja é o único acento quente; botões secundários são vidro.
+   - Letras grossas (800) nos títulos e botões, como no Magnific.
+   O layout continua o do assistente: 100dvh sem rolagem de página,
+   um card por vez, que rola POR DENTRO; home mínima (logo + uma
+   linha + um botão).
    ============================================================ */
 .wizard-shell {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #000;
-  color: #e8ecf2;
+  background: linear-gradient(180deg, #23234f 0%, #17173a 48%, #10102a 100%);
+  color: #fff;
   overflow: hidden;
+  position: relative;
+}
+/* Brilhos ambientes suaves (o clima da carteira fintech): laranja no
+   topo, violeta embaixo — o vidro deixa os dois aparecerem por trás. */
+.wizard-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(560px 380px at 88% -6%, rgba(255, 154, 60, 0.16), transparent 62%),
+    radial-gradient(720px 520px at -8% 108%, rgba(139, 92, 246, 0.24), transparent 62%);
+  pointer-events: none;
 }
 .wizard-hidden {
   display: none !important;
@@ -411,35 +460,77 @@
   place-items: center;
   padding: 16px;
   overflow: hidden;
+  position: relative;
+  z-index: 1;
 }
-/* O card é ROXO (a cor do Kiro) com texto claro — é ele que identifica
-   o editor. Dentro do card, --muted e --border viram lavanda, para o
-   texto secundário e as bordas continuarem legíveis sobre o roxo. */
+/* O card é VIDRO encorpado: translúcido e fosco sobre o degradê,
+   sombra forte, cantos generosos, borda clara + brilho interno. */
 .wizard-card {
   width: 100%;
   max-width: 760px;
   max-height: 100%;
   overflow-y: auto;
-  background: #6d28d9;
-  border: 1px solid #8b5cf6;
-  border-radius: 12px;
-  padding: 20px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 36px;
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  color: #f5f3ff;
-  --muted: #ddd6fe;
-  --border: #a78bfa;
+  gap: 16px;
+  color: #fff;
+  --muted: #b9b9d9;
+  --border: var(--glass-edge);
 }
-/* O botão principal dentro do card roxo é AMARELO (o amarelo da legenda)
-   — roxo sobre roxo não se enxerga. Fora do card, .primary continua roxo. */
+/* O botão principal dentro do card é o degradê laranja SÓLIDO — o
+   único elemento cheio da tela. Alto, pílula, texto branco ExtraBold. */
 .wizard-card .primary {
-  background: var(--caption-yellow);
-  border-color: var(--caption-yellow);
-  color: #3b0764;
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 800;
+  font-size: 18px;
+  min-height: 64px;
+  border-radius: 999px;
+  box-shadow: 0 12px 28px rgba(255, 106, 0, 0.35);
+  padding: 16px 28px;
 }
 .wizard-card .primary:hover {
-  background: #fff7ae;
+  background: linear-gradient(135deg, #ffa54d, #ff7a1a);
+  filter: brightness(1.05);
+}
+/* Botões secundários: vidro — translúcidos, borda clara, texto branco. */
+.wizard-card button:not(.primary) {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--glass-border);
+  color: #fff;
+  border-radius: 14px;
+  min-height: 44px;
+  font-weight: 700;
+}
+.wizard-card button:not(.primary):hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+/* Campos dentro do vidro: preenchimento translúcido, borda clara. */
+.wizard-card input,
+.wizard-card select,
+.wizard-card textarea {
+  background: var(--glass-input);
+  border: 1px solid var(--glass-edge);
+  color: #fff;
+  border-radius: 12px;
+}
+.wizard-card input::placeholder,
+.wizard-card textarea::placeholder {
+  color: #8a8ab5;
+}
+.wizard-card label {
+  color: #e6e6f5;
 }
 .wizard-card-wide {
   max-width: 860px;
@@ -455,19 +546,52 @@
   border: 0;
   overflow: visible;
 }
-/* A zona de importação é a hero do card de Importação: grande, centrada,
-   só ela — o passo é só inserir o vídeo. */
+/* A zona de importação é a hero do card de Importação: vidro, grande,
+   centrada, borda tracejada laranja — só ela no passo. */
 .wizard-card .import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 10px;
   padding: 44px 16px;
   min-height: 220px;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.08);
-  border: 2px dashed #c4b5fd;
-  color: #f5f3ff;
+  background: rgba(46, 46, 99, 0.35);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border: 2px dashed #ff9a3c;
+  border-radius: 28px;
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 .wizard-card .import-dropzone strong {
-  font-size: 19px;
+  font-size: 22px;
+  font-weight: 800;
+}
+.wizard-card .import-dropzone > span {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.import-eyebrow {
+  color: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+}
+.wizard-card .import-dropzone svg {
+  color: var(--accent);
+}
+/* Aviso de HEVC na importação: aparece no aviso do App; o card do
+   arquivo com aviso ganha a borda laranja. */
+.asset-card.has-warning {
+  border-color: rgba(255, 154, 60, 0.55);
+}
+.asset-warning {
+  grid-column: 1 / -1;
+  color: var(--accent-soft);
+  font-size: 12px;
+  line-height: 1.5;
 }
 /* Importar SRT no passo Legendas: um botão só, sem excesso. */
 .wizard-card .srt-import {
@@ -475,15 +599,18 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.08);
-  color: #f5f3ff;
-  padding: 8px 11px;
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  color: #fff;
+  padding: 10px 14px;
   cursor: pointer;
   white-space: nowrap;
-  min-height: 34px;
+  min-height: 44px;
   align-self: flex-start;
+  font-weight: 700;
 }
 .wizard-card .sessions-panel {
   border: 0;
@@ -492,6 +619,12 @@
 }
 .wizard-card .clip-adjustments {
   margin: 0;
+  background: rgba(46, 46, 99, 0.45);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 /* A prévia dentro do card: altura fixa, o canvas 9:16 cabe inteiro. */
 .wizard-preview {
@@ -507,7 +640,18 @@
 .wizard-preview > .preview-wrap {
   height: 100%;
 }
-/* Rodapé do card: sempre visível (grudado embaixo enquanto o card rola). */
+/* A legenda ativa sob a prévia (passo Legendas): laranja, grossa,
+   como no mockup H1. */
+.wizard-preview-caption {
+  text-align: center;
+  color: var(--accent-soft);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.35;
+  margin: 0;
+}
+/* Rodapé do card: vidro por cima do conteúdo que rola por baixo —
+   sempre visível (grudado embaixo enquanto o card rola). */
 .wizard-card-footer {
   position: sticky;
   bottom: 0;
@@ -515,60 +659,93 @@
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 0 0;
-  background: #6d28d9;
-  border-top: 1px solid #8b5cf6;
+  padding: 14px 0 2px;
+  background: rgba(35, 35, 77, 0.6);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: blur(14px) saturate(130%);
+  border-top: 1px solid var(--glass-border);
+}
+.wizard-card-footer > button:not(.primary) {
+  color: var(--muted);
 }
 
-/* Home mínima (refinamento 2026-12-06): só o logo do editor, uma linha
-   curta e UM botão. Os projetos existentes ficam num link discreto
-   abaixo do botão — não polui a tela, mas o caminho continua lá. */
+/* Home mínima: UM card grande de vidro com tudo dentro (logo, marca,
+   botão, link) — como os cartões da carteira fintech. */
 .wizard-landing {
   width: 100%;
-  max-width: 760px;
+  max-width: 640px;
   max-height: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   text-align: center;
   align-items: center;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 40px;
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  padding: 52px 32px;
 }
 .wizard-landing > p {
   color: var(--muted);
   margin: 0;
   max-width: 560px;
+  font-size: 16px;
 }
 .landing-logo {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 .landing-logo .brand-mark {
-  width: 64px;
-  height: 64px;
-  font-size: 40px;
-  border-radius: 16px;
+  width: 88px;
+  height: 88px;
+  font-size: 56px;
+  font-weight: 800;
+  border-radius: 28px;
+  background: var(--accent-gradient);
+  color: #fff;
+  box-shadow: 0 16px 32px rgba(255, 106, 0, 0.35);
 }
 .landing-logo strong {
-  font-size: 30px;
+  font-size: 34px;
+  font-weight: 800;
   letter-spacing: 0.02em;
+  color: #fff;
 }
 .landing-logo strong em {
-  color: var(--caption-yellow);
+  color: var(--accent-soft);
   font-style: normal;
 }
+.landing-accent-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent-gradient);
+}
 .landing-start {
-  font-size: 16px;
-  padding: 14px 28px;
-  min-height: 52px;
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 800;
+  border-radius: 999px;
+  box-shadow: 0 12px 28px rgba(255, 106, 0, 0.35);
+  font-size: 18px;
+  padding: 16px 32px;
+  min-height: 64px;
 }
 .landing-existing {
   background: transparent;
   border: 0;
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--accent-soft);
+  font-size: 14px;
+  font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
   padding: 4px 8px;
@@ -576,7 +753,7 @@
 }
 .landing-existing:hover {
   background: transparent;
-  color: #e8ecf2;
+  color: #ffc27d;
   border-color: transparent;
 }
 
@@ -585,10 +762,13 @@
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  border: 1px solid #22c55e;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  padding: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(46, 46, 99, 0.45);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 14px;
 }
 .wizard-auto-option > div {
   display: flex;
@@ -601,29 +781,82 @@
   color: var(--muted);
 }
 .wizard-auto-check {
-  color: #22c55e;
+  color: var(--accent-soft);
   font-weight: 800;
   font-size: 16px;
   line-height: 1.2;
 }
 .wizard-auto-seal {
   margin-left: auto;
-  color: #22c55e;
+  color: var(--accent-soft);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
-/* Timeline gerada: visão recolhida dentro do card de Cortes. */
-.timeline-details {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
+/* Painéis internos do card: o mesmo vidro, em versão de apoio —
+   beats, cenas, registro de cortes, timeline recolhida, biblioteca. */
+.wizard-card .beat-row,
+.wizard-card .beat-card,
+.wizard-card .scene-block,
+.wizard-card .timeline-details,
+.wizard-card .asset-card,
+.wizard-card .export-summary,
+.wizard-card .story-check li {
+  background: rgba(46, 46, 99, 0.45);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
+.wizard-card .beat-row,
+.wizard-card .beat-card {
+  padding: 14px;
+}
+.wizard-card .scene-block {
+  padding: 14px;
+}
+.wizard-card .timeline-details {
+  padding: 10px 14px;
+}
+.wizard-card .story-check li {
+  padding: 10px 14px;
+}
+.wizard-card .export-summary {
+  border-color: rgba(34, 197, 94, 0.5);
+  padding: 14px;
+}
+/* Timeline gerada: visão recolhida dentro do card de Cortes. */
 .timeline-details summary {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 700;
   padding: 4px 0;
+}
+/* Revisão de legendas (passo Legendas): uma linha por beat — tempo em
+   laranja + texto da legenda editável, como no mockup H1. */
+.caption-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.caption-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(46, 46, 99, 0.45);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 12px 14px;
+}
+.caption-row-time {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
 }
 
 /* Excluir vídeo da biblioteca (revisão do assistente). */
@@ -646,7 +879,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--glass-border);
   padding-top: 8px;
   font-size: 12px;
   line-height: 1.5;
@@ -657,15 +890,109 @@
   flex-wrap: wrap;
 }
 
+/* Prévia dentro do vidro: palco escuro, borda clara. */
+.wizard-card .preview-wrap {
+  background: transparent;
+}
+.wizard-card .preview-stage {
+  background: rgba(16, 16, 42, 0.5);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+}
+.wizard-card .canvas-shell {
+  background: #10102a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+}
+.wizard-card .transport .play {
+  background: var(--accent-gradient);
+  color: #fff;
+  width: 56px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: 0 8px 20px rgba(255, 106, 0, 0.35);
+}
+/* Botões de ícone do transporte e do cabeçalho da prévia: compactos,
+   para caberem nas linhas de 26–44 px do preview. */
+.wizard-card .transport > button:not(.play) {
+  min-height: 40px;
+  padding: 8px;
+  border-radius: 50%;
+}
+.wizard-card .preview-heading button {
+  min-height: 28px;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+.wizard-card .preview-heading select {
+  min-height: 28px;
+}
+/* Linhas da biblioteca: botões compactos para o card não esticar. */
+.wizard-card .asset-card button {
+  min-height: 36px;
+  padding: 5px;
+  border-radius: 10px;
+}
+.wizard-card .time-entry input {
+  background: rgba(46, 46, 99, 0.55);
+}
+
+/* Modais e avisos: vidro forte sobre o degradê. */
+.modal {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--glass-border);
+  border-radius: 28px;
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.modal .primary {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 800;
+  min-height: 56px;
+  font-size: 17px;
+  border-radius: 999px;
+  box-shadow: 0 12px 28px rgba(255, 106, 0, 0.35);
+}
+.notice {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid var(--glass-border);
+  color: #fff;
+  box-shadow: var(--glass-shadow);
+}
+
 @media (max-width: 640px) {
   .landing-logo strong {
-    font-size: 24px;
+    font-size: 28px;
+  }
+  .landing-logo .brand-mark {
+    width: 76px;
+    height: 76px;
+    font-size: 48px;
+    border-radius: 24px;
   }
   .wizard-main {
     padding: 12px;
   }
   .wizard-card {
-    padding: 14px;
+    padding: 18px;
+    border-radius: 28px;
+  }
+  .wizard-card .primary {
+    min-height: 60px;
+    font-size: 17px;
+  }
+  .wizard-landing {
+    padding: 36px 20px;
+    border-radius: 32px;
   }
   .wizard-preview-compact {
     height: min(40vh, 320px);

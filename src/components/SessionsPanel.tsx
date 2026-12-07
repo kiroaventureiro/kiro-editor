@@ -18,6 +18,7 @@ import {
 import {
   activeEpisode,
   allBeats,
+  beatStartTime,
   checkStory,
   type Beat,
   type BeatKind,
@@ -453,6 +454,26 @@ export default function SessionsPanel(props: SessionsPanelProps) {
             {session === "audio" &&
               `Agora: ${allBeats(story).filter((b) => b.clip.type === "audio").length} clipe(s) de áudio, com o volume original.`}
           </p>
+          {session === "legendas" && (
+            <div className="caption-review">
+              {allBeats(story).map((beat) => {
+                const start = beatStartTime(story, beat.id) ?? beat.clip.start;
+                const text = beat.caption?.text ?? beat.text;
+                return (
+                  <div className="caption-row" key={beat.id}>
+                    <span className="caption-row-time">
+                      {start.toFixed(1)} s · {beat.kind}
+                    </span>
+                    <input
+                      aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
+                      value={text}
+                      onChange={(e) => props.onUpdateBeat(beat.id, { text: e.target.value })}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <p className="panel-tip">{SESSION_META[session].autoFuture}</p>
         </div>
       )}

@@ -53,6 +53,15 @@ export default function Preview({
     [timeText, setTimeText] = useState(() => formatTimeInput(time)),
     [timeNote, setTimeNote] = useState("");
   const timeInputFocused = useRef(false);
+  // Conserto do play congelado (HEVC/iPhone): o relógio da prévia é o
+  // currentTime do vídeo — os números só andam quando há quadro novo.
+  // `lastDrawnVideoTime` guarda o último quadro desenhado (só desenha
+  // quando o vídeo entrega quadro novo); `wallTime` é o fallback para
+  // trechos sem vídeo ativo (só áudio/imagem).
+  const lastDrawnVideoTime = useRef<number | null>(null),
+    wallTime = useRef<number | null>(null),
+    seekingSince = useRef<number | null>(null),
+    loadingShown = useRef(false);
   // Mantém o campo sincronizado com a reprodução, sem atrapalhar a digitação.
   useEffect(() => {
     if (!timeInputFocused.current) setTimeText(formatTimeInput(time));
@@ -103,7 +112,12 @@ export default function Preview({
       })
       .catch((e: Error) => {
         if (!cancelled) {
-          setStatus(e.message);
+          // Entrada velha/corrompida: o erro já diz qual mídia falhou —
+          // orienta a reimportar em vez de só travar o play.
+          const hint = e.message.includes("Não foi possível ler")
+            ? " Exclua o vídeo na Importação e importe de novo."
+            : "";
+          setStatus(e.message + hint);
           latest.current.onPlaying(false);
         }
       });
@@ -133,10 +147,21 @@ export default function Preview({
     const draw = (now: number) => {
       const state = latest.current;
       if (state.playing) {
-        const next = Math.min(
-          projectDuration(state.project),
-          state.time + (now - previous) / 1000,
-        );
+        const duration = projectDuration(state.project);
+        // O tempo vem do vídeo ativo (engine.videoTime): se o vídeo está
+        // parado decodificando, os números param junto — antes, o relógio
+        // de parede avançava mesmo com a imagem congelada. Sem vídeo
+        // ativo (só áudio/imagem), o relógio de parede é o fallback.
+        const videoTime = engine.current?.videoTime() ?? null;
+        let next: number;
+        if (videoTime !== null) {
+          next = clamp(videoTime, 0, duration);
+          wallTime.current = null;
+        } else {
+          const base = wallTime.current ?? state.time;
+          next = Math.min(duration, base + (now - previous) / 1000);
+          wallTime.current = next;
+        }
         state.time = next;
         try {
           engine.current?.sync(next, true);
@@ -144,25 +169,44 @@ export default function Preview({
           setStatus(e instanceof Error ? e.message : "Falha na reprodução.");
           state.onPlaying(false);
         }
-        if (
-          now - lastPublished > 30 ||
-          next >= projectDuration(state.project)
-        ) {
+        // Desenha só quando há quadro novo (o currentTime do vídeo
+        // mudou): repintar o último quadro a cada rAF é o que deixava a
+        // prévia parecendo foto. Sem vídeo ativo, desenha todo quadro.
+        const newFrame =
+          videoTime === null || videoTime !== lastDrawnVideoTime.current;
+        if (newFrame) {
+          lastDrawnVideoTime.current = videoTime;
+          engine.current?.draw(
+            Math.min(
+              next,
+              Math.max(0, duration - 1 / state.project.settings.fps),
+            ),
+            { skipUnready: true },
+          );
+        }
+        // "Carregando quadro…" quando a busca passa de 500 ms.
+        const seeking = engine.current?.seeking() ?? false;
+        if (seeking) {
+          if (seekingSince.current === null) seekingSince.current = now;
+          if (now - seekingSince.current > 500 && !loadingShown.current) {
+            loadingShown.current = true;
+            setStatus("Carregando quadro…");
+          }
+        } else {
+          seekingSince.current = null;
+          if (loadingShown.current) {
+            loadingShown.current = false;
+            setStatus("");
+          }
+        }
+        if (now - lastPublished > 30 || next >= duration) {
           state.onTime(next);
           lastPublished = now;
         }
-        if (next >= projectDuration(state.project)) state.onPlaying(false);
-        engine.current?.draw(
-          Math.min(
-            next,
-            Math.max(
-              0,
-              projectDuration(state.project) - 1 / state.project.settings.fps,
-            ),
-          ),
-        );
+        if (next >= duration) state.onPlaying(false);
       } else {
         engine.current?.pause();
+        wallTime.current = null;
       }
       previous = now;
       frame = requestAnimationFrame(draw);

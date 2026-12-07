@@ -821,9 +821,19 @@ export default function App() {
       // sozinho. Quem quiser o vídeo na montagem adiciona ele.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
     }
+    // HEVC (.mov de iPhone) que o aparelho não reproduz: avisa no aviso
+    // do App — o vídeo importou, mas pode não tocar bem na prévia.
+    const warnings = [
+      ...failures,
+      ...new Set(
+        imported
+          .map((a) => a.warning)
+          .filter((w): w is string => Boolean(w)),
+      ),
+    ];
     setNotice(
-      failures.length
-        ? failures.join(" ")
+      warnings.length
+        ? warnings.join(" ")
         : `${imported.length} arquivo(s) importado(s) e armazenado(s).`,
     );
     setBusy(false);
@@ -1160,6 +1170,19 @@ export default function App() {
       setTargetTrack(id);
     },
   };
+  // Legenda ativa no instante atual — o passo Legendas mostra a prévia
+  // com a legenda do beat em laranja, como no mockup H1.
+  const activeCaptionBeat = useMemo(() => {
+    if (!story) return null;
+    for (const beat of allBeats(story)) {
+      const start = beatStartTime(story, beat.id) ?? beat.clip.start;
+      if (time >= start && time < start + beat.clip.duration) return beat;
+    }
+    return null;
+  }, [story, time]);
+  const activeCaption = activeCaptionBeat
+    ? activeCaptionBeat.caption?.text ?? activeCaptionBeat.text
+    : "";
   const stepFooter = (i: number) => (
     <div className="wizard-card-footer">
       <button onClick={() => (i === 0 ? goHome() : goStep(i - 1))}>
@@ -1254,6 +1277,14 @@ export default function App() {
             <span className="wizard-auto-seal">Selecionado</span>
           </div>
           {i === 4 && (
+            <div className="wizard-preview wizard-preview-compact">
+              <Preview {...previewProps} />
+            </div>
+          )}
+          {i === 4 && activeCaption && (
+            <p className="wizard-preview-caption">{activeCaption}</p>
+          )}
+          {i === 4 && (
             <label className="srt-import">
               Importar legendas SRT
               <input
@@ -1308,6 +1339,7 @@ export default function App() {
               KIRO <em>Editor</em>
             </strong>
           </div>
+          <span className="landing-accent-bar" aria-hidden="true" />
           <p>
             Edite seu vídeo passo a passo: importe, escreva, corte e
             publique.

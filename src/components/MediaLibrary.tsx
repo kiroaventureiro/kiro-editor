@@ -47,7 +47,10 @@ export default function MediaLibrary({
         }}
       >
         <Upload size={28} />
+        <span className="import-eyebrow">IMPORTAR</span>
         <strong>{busy ? "Importando…" : "Importar vídeo"}</strong>
+        <span>Escolha um vídeo do celular</span>
+        <span>MP4, MOV ou imagem</span>
         <input
           aria-label="Importar mídia"
           hidden
@@ -68,7 +71,7 @@ export default function MediaLibrary({
           const confirming = confirmingDelete === a.id;
           return (
             <article
-              className={`asset-card ${a.path ? "" : "missing"}`}
+              className={`asset-card ${a.path ? "" : "missing"}${a.warning ? " has-warning" : ""}`}
               key={a.id}
             >
               <div className="asset-thumbnail">
@@ -89,6 +92,7 @@ export default function MediaLibrary({
                     : "Arquivo ausente"}
                   {inUse ? ` · em uso em ${usageCount} clipe(s)` : ""}
                 </small>
+                {a.warning && <span className="asset-warning">{a.warning}</span>}
               </div>
               <div className="asset-actions">
                 {a.path ? (

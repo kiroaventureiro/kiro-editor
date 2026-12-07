@@ -2,6 +2,23 @@ import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
 
 type Resource = HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
+/**
+ * Tempo do projeto a partir do currentTime da mídia do clipe — o relógio
+ * do vídeo, não do aparelho. Puro (testável): projeta o tempo da mídia
+ * (sourceIn + avanço / velocidade) no tempo do projeto.
+ */
+export function mediaTimeToProjectTime(
+  clip: Clip,
+  mediaCurrentTime: number,
+): number {
+  const sourceIn = clip.sourceIn ?? 0;
+  const speed = clip.speed ?? 1;
+  return clamp(
+    clip.start + (mediaCurrentTime - sourceIn) / speed,
+    clip.start,
+    clip.start + clip.duration,
+  );
+}
 /** One composition path shared by preview and recorded output. Track order is bottom to top. */
 export class Composition {
   private resources = new Map<string, Resource>();
@@ -11,6 +28,10 @@ export class Composition {
   private destination?: MediaStreamAudioDestinationNode;
   private disposed = false;
   private failure?: Error;
+  /** Último tempo-alvo do sync/seek — o vídeo ativo é lido a partir dele. */
+  private targetTime = 0;
+  /** Quantos play() foram abortados em seguida (iOS: seek + play brigando). */
+  private abortStreak = 0;
   constructor(
     public project: KiroProject,
     public canvas: HTMLCanvasElement,
@@ -35,25 +56,40 @@ export class Composition {
           else {
             element.preload = "auto";
             if (element instanceof HTMLVideoElement) element.playsInline = true;
+            // Espera o canplay (readyState >= 3): o loadeddata (>= 2) só
+            // garante os metadados — o primeiro quadro decodificado é o
+            // que demora no HEVC do iPhone. Se o tempo esgotar, segue com
+            // o que houver (>= 2) em vez de falhar a prévia.
             await new Promise<void>((resolve, reject) => {
               const timer = setTimeout(() => {
                 cleanup();
-                reject(new Error(`Não foi possível carregar ${asset.name}.`));
+                if (element.readyState >= 2) resolve();
+                else
+                  reject(
+                    new Error(`Não foi possível carregar ${asset.name}.`),
+                  );
               }, 15000);
               const cleanup = () => {
                 clearTimeout(timer);
+                element.oncanplay = null;
                 element.onloadeddata = null;
                 element.onerror = null;
               };
-              element.onloadeddata = () => {
+              element.oncanplay = () => {
                 cleanup();
                 resolve();
+              };
+              element.onloadeddata = () => {
+                if (element.readyState >= 3) {
+                  cleanup();
+                  resolve();
+                }
               };
               element.onerror = () => {
                 cleanup();
                 reject(new Error(`Não foi possível ler ${asset.name}.`));
               };
-              if (element.readyState >= 2) {
+              if (element.readyState >= 3) {
                 cleanup();
                 resolve();
               }
@@ -63,8 +99,17 @@ export class Composition {
             !this.disposed &&
             element instanceof HTMLMediaElement &&
             c.sourceIn
-          )
-            element.currentTime = c.sourceIn;
+          ) {
+            // Pré-rolagem: aquece o decodificador no quadro inicial do
+            // clipe antes de liberar o play (no HEVC, o primeiro seek é
+            // o mais lento). Melhor esforço: se o seek demorar, o sync
+            // corrige quando o play começar.
+            try {
+              await seekElement(element, c.sourceIn);
+            } catch {
+              /* Segue sem pré-rolagem. */
+            }
+          }
           if (this.disposed && element instanceof HTMLMediaElement) {
             element.removeAttribute("src");
             element.load();
@@ -94,8 +139,32 @@ export class Composition {
   update(project: KiroProject) {
     this.project = project;
   }
+  /**
+   * Tempo do projeto lido do vídeo ativo — o relógio da prévia passa a
+   * ser o currentTime do vídeo, não o do aparelho. null quando não há
+   * clipe de vídeo ativo neste instante (trecho só de áudio/imagem) —
+   * aí quem chama usa o relógio de parede como fallback.
+   */
+  videoTime(): number | null {
+    for (const track of this.project.tracks)
+      for (const c of track.clips) {
+        if (c.type !== "video" || !activeAt(c, this.targetTime)) continue;
+        const media = this.resources.get(c.id);
+        if (!(media instanceof HTMLVideoElement)) continue;
+        if (!Number.isFinite(media.currentTime)) return null;
+        return mediaTimeToProjectTime(c, media.currentTime);
+      }
+    return null;
+  }
+  /** Algum vídeo está buscando quadro agora (seek em andamento). */
+  seeking(): boolean {
+    for (const r of this.resources.values())
+      if (r instanceof HTMLVideoElement && r.seeking) return true;
+    return false;
+  }
   sync(time: number, playing: boolean) {
     if (this.failure) throw this.failure;
+    this.targetTime = time;
     for (const track of this.project.tracks)
       for (const c of track.clips) {
         const media = this.resources.get(c.id);
@@ -119,14 +188,38 @@ export class Composition {
           Math.max(0, media.duration - 0.001),
         );
         media.playbackRate = c.speed ?? 1;
-        if (Math.abs(media.currentTime - target) > (playing ? 0.15 : 0.001))
+        // Conserto do play congelado (HEVC/iPhone): nunca buscar enquanto
+        // já há uma busca em andamento — cada seek reinicia a
+        // decodificação por hardware e o vídeo nunca entrega quadro novo.
+        // E, tocando, só reposiciona quando a deriva passa de 0,5 s: o
+        // vídeo toca sozinho e o relógio da prévia lê o currentTime dele.
+        // Parado (scrub), a busca é imediata — retargetar o seek é o
+        // comportamento certo ao arrastar o tempo.
+        const threshold = playing ? 0.5 : 0.001;
+        if (
+          !(playing && media.seeking) &&
+          Math.abs(media.currentTime - target) > threshold
+        )
           media.currentTime = target;
         if (playing && media.paused && !this.pending.has(c.id)) {
           this.pending.add(c.id);
           void media
             .play()
+            .then(() => {
+              this.abortStreak = 0;
+            })
             .catch((e: Error) => {
-              if (e.name !== "AbortError" && !this.disposed)
+              // AbortError é o play interrompido por um seek — acontece
+              // no iOS quando busca e play brigam. Só vira erro visível
+              // depois de 3 aborts seguidos, com orientação para tentar
+              // de novo; antes disso, o play seguinte tenta de novo.
+              if (e.name === "AbortError") {
+                this.abortStreak += 1;
+                if (this.abortStreak >= 3 && !this.disposed)
+                  this.failure = new Error(
+                    "O vídeo não conseguiu iniciar — toque em play novamente.",
+                  );
+              } else if (!this.disposed)
                 this.failure = new Error(
                   `Reprodução interrompida: ${e.message}`,
                 );
@@ -157,7 +250,7 @@ export class Composition {
     );
     this.draw(time);
   }
-  draw(time: number) {
+  draw(time: number, opts?: { skipUnready?: boolean }) {
     const ctx = this.canvas.getContext("2d")!,
       w = this.canvas.width,
       h = this.canvas.height;
@@ -197,9 +290,18 @@ export class Composition {
           });
         } else {
           const source = this.resources.get(c.id);
+          // Na prévia (skipUnready), não repinta o último quadro quando
+          // o vídeo está buscando ou sem quadro — repintar o quadro velho
+          // a cada rAF é o que deixava a prévia parecendo foto. Na
+          // exportação (sem a opção), o comportamento não muda.
+          const unready =
+            opts?.skipUnready &&
+            source instanceof HTMLVideoElement &&
+            (source.seeking || source.readyState < 2);
           if (
-            source instanceof HTMLImageElement ||
-            source instanceof HTMLVideoElement
+            !unready &&
+            (source instanceof HTMLImageElement ||
+              source instanceof HTMLVideoElement)
           ) {
             const sw =
               source instanceof HTMLVideoElement
@@ -246,6 +348,24 @@ export class Composition {
     this.gains.clear();
     void this.context?.close();
   }
+}
+
+/** Busca num elemento de mídia e aguarda o quadro — melhor esforço: se o seek demorar (HEVC no iPhone), resolve mesmo assim e quem chamou decide. */
+async function seekElement(element: HTMLMediaElement, time: number) {
+  if (Math.abs(element.currentTime - time) < 0.01) return;
+  element.currentTime = time;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      element.removeEventListener("seeked", done);
+      resolve();
+    }, 5000);
+    const done = () => {
+      clearTimeout(timer);
+      element.removeEventListener("seeked", done);
+      resolve();
+    };
+    element.addEventListener("seeked", done, { once: true });
+  });
 }
 
 export function recordingFormat():

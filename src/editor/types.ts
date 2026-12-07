@@ -9,6 +9,8 @@ export interface MediaAsset {
   thumbnail?: string;
   size?: number;
   peaks?: number[];
+  /** Aviso de importação (ex.: HEVC pode não reproduzir bem) — não bloqueia. */
+  warning?: string;
 }
 
 export interface Clip {
