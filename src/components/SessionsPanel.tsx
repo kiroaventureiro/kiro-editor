@@ -55,6 +55,10 @@ interface SessionsPanelProps {
   onOpenExport: () => void;
   presetId: string;
   aspectRatio: ProjectSettings["aspectRatio"];
+  /** O formato do projeto mora aqui (junto ao preset) desde a revisão
+   * radical-mínima: saiu do passo Importação, que é só a zona de importação. */
+  onAspectChange: (r: ProjectSettings["aspectRatio"]) => void;
+  aspectOptions: { value: ProjectSettings["aspectRatio"]; label: string }[];
   onPresetChange: (id: string) => void;
   recordingFormatLabel: string;
   exportSummary: ExportSummary | null;
@@ -551,6 +555,27 @@ function PublicationBody(
           {!beats.length && (
             <span className="panel-tip">Nenhum beat ainda.</span>
           )}
+        </span>
+      </label>
+      <label>
+        Formato
+        <select
+          aria-label="Formato do projeto"
+          value={props.aspectRatio}
+          onChange={(e) =>
+            props.onAspectChange(
+              e.target.value as ProjectSettings["aspectRatio"],
+            )
+          }
+        >
+          {props.aspectOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <span className="field-hint">
+          O formato da montagem — o preset abaixo segue ele.
         </span>
       </label>
       <label>

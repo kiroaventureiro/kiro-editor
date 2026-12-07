@@ -262,12 +262,17 @@ export async function inspectFile(
     el.preload = "auto";
     el.src = url;
     try {
+      // A duração e as dimensões chegam com os metadados — bem antes do
+      // primeiro quadro decodificado. O código antigo esperava o quadro
+      // (`loadeddata`) com limite de 15 s: arquivos grandes de iPhone
+      // (.mov/HEVC) demoravam mais que isso para entregar um quadro e a
+      // importação morria com "leitura demorou demais".
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(
           () => reject(new Error(`${file.name}: leitura demorou demais.`)),
-          15000,
+          30000,
         );
-        el.onloadeddata = () => {
+        el.onloadedmetadata = () => {
           clearTimeout(timer);
           resolve();
         };
@@ -286,8 +291,31 @@ export async function inspectFile(
         size: file.size,
         duration: el.duration,
       };
-      if (el instanceof HTMLVideoElement)
-        result.thumbnail = thumbnail(el, el.videoWidth, el.videoHeight);
+      if (el instanceof HTMLVideoElement) {
+        // A miniatura é opcional: tenta buscar um quadro por até 8 s. Se
+        // o aparelho não entregar o quadro a tempo, importa sem miniatura
+        // (o card mostra o placeholder) em vez de falhar a importação.
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error("sem quadro")),
+              8000,
+            );
+            el.onseeked = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            el.onerror = () => {
+              clearTimeout(timer);
+              reject(new Error("seek"));
+            };
+            el.currentTime = Math.min(0.1, el.duration / 2);
+          });
+          result.thumbnail = thumbnail(el, el.videoWidth, el.videoHeight);
+        } catch {
+          /* Sem miniatura — a importação continua. */
+        }
+      }
       // Decode bounded audio files only: large media must not freeze import or exhaust memory.
       if (type === "audio" && file.size < 24 * 1024 * 1024) {
         const context = new AudioContext();

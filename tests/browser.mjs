@@ -1,3 +1,11 @@
+/**
+ * Teste e2e (revisão radical-mínima, 2026-12-06): o assistente não tem
+ * mais faixa superior nem cabeçalho de passo — só o card. A navegação
+ * usa os botões do rodapé de cada card ("Continuar para …") e o atalho
+ * de teclado 6 para ir à Publicação; a exportação abre pelo botão
+ * "Exportar episódio" do passo Publicação. O mudo mora na Timeline
+ * (card de Cortes, dentro de "Ver timeline") e o SRT no passo Legendas.
+ */
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -68,7 +76,9 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("http://127.0.0.1:4173");
-  await page.getByText("Salvo neste navegador", { exact: true }).waitFor();
+  // Perfil novo: o assistente abre direto no passo Importação — só o
+  // card com a zona de importação.
+  await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page
     .getByLabel("Importar mídia", { exact: true })
     .setInputFiles(
@@ -88,6 +98,16 @@ try {
     await page
       .getByRole("button", { name: `Adicionar ${file}`, exact: true })
       .click();
+  // A prévia vive no passo Cortes: navega pelos rodapés dos cards.
+  await page
+    .getByRole("button", { name: "Continuar para Escrita", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continuar para Cortes", exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Continuar para Cortes", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Reproduzir montagem", exact: true })
     .waitFor();
@@ -96,9 +116,11 @@ try {
       !document.querySelector('button[aria-label="Reproduzir montagem"]')
         .disabled,
   );
+  // A prévia é uma instância por passo; a amostra de cor lê o canvas do
+  // card visível (os demais ficam montados, mas ocultos).
   const pixel = () =>
     page
-      .locator("canvas")
+      .locator("canvas:visible")
       .evaluate((c) =>
         Array.from(
           c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
@@ -111,7 +133,9 @@ try {
   ]) {
     await page.getByLabel("Posição em segundos").fill(String(time));
     await page.waitForFunction((ch) => {
-      const c = document.querySelector("canvas");
+      const c = document.querySelector(
+        ".wizard-card:not(.wizard-hidden) canvas",
+      );
       const p = c
         .getContext("2d")
         .getImageData(c.width / 2, c.height / 2, 1, 1).data;
@@ -138,10 +162,22 @@ try {
   await page.getByRole("button", { name: "Pausar", exact: true }).click();
   console.log("Continuous playback passed");
   await page.getByLabel("Posição em segundos").fill("0.5");
+  // O mudo mora na Timeline, recolhida em "Ver timeline" no card de Cortes.
+  await page.getByText("Ver timeline", { exact: true }).click();
   await page.getByRole("button", { name: "Silenciar Vídeo principal", exact: true }).click();
   await page.waitForTimeout(150);
   assert((await pixel())[0] > 200, "Muting video must not hide the picture");
   await page.getByRole("button", { name: "Ativar Vídeo principal", exact: true }).click();
+  // O SRT vive no passo Legendas.
+  await page
+    .getByRole("button", { name: "Continuar para Transições", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continuar para Legendas", exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Continuar para Legendas", exact: true })
+    .click();
   await page
     .getByLabel("Importar legendas SRT")
     .setInputFiles(`${output}/legendas.srt`);
@@ -152,12 +188,39 @@ try {
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${output}/desktop.png` });
   await page.reload();
-  await page.getByText("Salvo neste navegador", { exact: true }).waitFor();
+  // Projeto com conteúdo abre na landing mínima.
+  await page
+    .getByRole("button", { name: "Começar a editar vídeo", exact: true })
+    .waitFor();
   assert.equal(await page.locator(".asset-card").count(), 4);
   assert.equal(await page.locator(".missing").count(), 0);
   assert.equal(await page.locator(".clip").count(), 5);
   console.log("Media persistence after reload passed");
-  await page.getByRole("button", { name: "Exportar", exact: true }).click();
+  // Atalho 6 vai direto à Publicação; a exportação abre pelo botão
+  // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o
+  // primeiro é o do corpo). Com erros no check, o primeiro clique só
+  // arma "Exportar mesmo assim".
+  const openExport = async () => {
+    await page
+      .getByRole("button", { name: "Exportar episódio", exact: true })
+      .first()
+      .click();
+    const confirm = page.getByRole("button", {
+      name: "Exportar mesmo assim",
+      exact: true,
+    });
+    if (await confirm.first().isVisible().catch(() => false))
+      await confirm.first().click();
+    await page
+      .getByRole("button", { name: "Gerar e baixar vídeo" })
+      .waitFor();
+  };
+  await page.keyboard.press("6");
+  await page
+    .getByRole("button", { name: "Exportar episódio", exact: true })
+    .first()
+    .waitFor();
+  await openExport();
   const downloaded = page.waitForEvent("download", { timeout: 90000 });
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
   const download = await downloaded,
@@ -246,17 +309,21 @@ try {
     probe.format.duration,
   );
   // Cancellation must not create a false successful download.
-  await page.getByRole("button", { name: "Exportar", exact: true }).click();
+  await openExport();
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
   await page.getByRole("button", { name: "Cancelar exportação" }).click();
   await page.getByText("Exportação cancelada.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Fechar exportação" }).click();
-  // Mobile layout and drawers remain usable without overflowing the viewport.
+  // Mobile layout remains usable without overflowing the viewport —
+  // no passo Publicação e no passo Importação (a tela reclamada).
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Mídia", exact: true }).click();
-  await page.getByLabel("Buscar mídia").fill("cena-1");
-  assert.equal(await page.locator(".asset-card").count(), 1);
-  await page.getByRole("button", { name: "Mídia", exact: true }).click();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  for (let k = 0; k < 6; k++) await page.keyboard.press("Escape");
+  await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
     await page.evaluate(
@@ -271,15 +338,18 @@ try {
       {
         result: "passed",
         checks: [
-          "scrub across three scenes",
+          "minimal import card",
+          "add media to montage",
+          "scrub across three scenes in Cortes",
           "continuous playback",
-          "SRT captions",
+          "mute video track in timeline",
+          "SRT captions in Legendas step",
           "persistent media after reload",
           "720p video export",
           "all scenes in export",
           "audible mixed audio",
           "cancel export",
-          "390px mobile layout",
+          "390px mobile layout (Publicação and Importação)",
         ],
         export: probe,
       },
