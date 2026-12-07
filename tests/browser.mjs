@@ -1,16 +1,23 @@
 /**
- * Teste e2e (revisão radical-mínima, 2026-12-06): o assistente não tem
- * mais faixa superior nem cabeçalho de passo — só o card. A navegação
- * usa os botões do rodapé de cada card ("Continuar para …") e o atalho
- * de teclado 6 para ir à Publicação; a exportação abre pelo botão
- * "Exportar episódio" do passo Publicação. O mudo mora na Timeline
- * (card de Cortes, dentro de "Ver timeline") e o SRT no passo Legendas
- * (passo 1, logo depois da Importação).
+ * Teste e2e (estrutura v2, 2026-12-07): o assistente tem 7 passos —
+ * Importação → Corte seco → Velocidade → Volume → Cortes → Legendas →
+ * Publicação. A navegação usa os botões do rodapé de cada card
+ * ("Continuar para …") e o atalho de teclado 6 para ir à Publicação; a
+ * exportação abre pelo botão "Exportar episódio" do passo Publicação.
+ * A prévia monta UMA instância por vez: nos passos 1–5 o vídeo é visto
+ * na REVISÃO em tela cheia (botão "Ver o vídeo": só o vídeo + os
+ * controles + aprovar); no passo Publicação ela monta dentro do card.
+ * O mudo mora na Timeline (card de Cortes, dentro de "Ver timeline") e
+ * o SRT no passo Legendas (passo 5).
  *
  * Correção 2026-12-06 (teste do Renato no celular): importar JÁ joga
- * o vídeo na montagem e o fluxo segue sozinho para Legendas — não há
+ * o vídeo na montagem e o fluxo segue sozinho para Corte seco — não há
  * mais botão "+" por arquivo; e a prévia é NATIVA (o <video> toca por
  * hardware), então a amostra de cor lê o vídeo, não o canvas.
+ *
+ * Corte seco no e2e: os clipes de teste são tons senoidais constantes
+ * (sem silêncio nenhum) — a análise propõe 0 cortes e o teste segue
+ * por "Não cortar os silêncios".
  */
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
@@ -96,25 +103,51 @@ try {
     () => document.querySelectorAll(".asset-card").length === 4,
   );
   // Importar já joga os 4 arquivos na montagem (um beat cada) e o
-  // fluxo segue sozinho para o passo Legendas — o rodapé dele é a
+  // fluxo segue sozinho para o passo Corte seco — o rodapé dele é a
   // prova de que a importação automática aconteceu.
   await page
-    .getByRole("button", { name: "Continuar para Cortes", exact: true })
+    .getByRole("button", { name: "Continuar para Velocidade", exact: true })
     .waitFor();
-  // O SRT vive no passo Legendas (passo 1): anexa a legenda ao beat
-  // que cobre 0,5–1,5 s e cria o clipe de texto na timeline.
+  // Corte seco: tons constantes não têm silêncio — a análise propõe 0
+  // cortes e o teste segue por "Não cortar os silêncios".
   await page
-    .getByLabel("Importar legendas SRT")
-    .setInputFiles(`${output}/legendas.srt`);
-  await page.waitForFunction(
-    () => document.querySelectorAll(".clip-text").length === 1,
-  );
-  await page.getByLabel("Posição em segundos").fill("0.75");
-  await page.waitForTimeout(800);
-  // A prévia vive no passo Cortes: navega pelos rodapés dos cards.
+    .getByRole("button", { name: "Não cortar os silêncios", exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Não cortar os silêncios", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continuar para Volume", exact: true })
+    .waitFor();
+  // Velocidade: 1× (o ritmo original — a exportação tem que continuar
+  // com 5,8–7,5 s). A linha do card mostra 6,0 s → 6,0 s.
+  await page.getByRole("button", { name: "1×", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Ver o vídeo", exact: true })
+    .first()
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Continuar para Volume", exact: true })
+    .click();
+  // Volume: Normal — a música continua mais baixa que a voz.
+  await page.getByRole("button", { name: "Normal", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Ver o vídeo", exact: true })
+    .first()
+    .waitFor();
   await page
     .getByRole("button", { name: "Continuar para Cortes", exact: true })
     .click();
+  // Cortes: a prévia vive na REVISÃO em tela cheia — "Ver o vídeo" abre
+  // o overlay (só o vídeo + os controles + aprovar). O card visível é o
+  // de Cortes; os outros cards (ocultos) também têm "Ver o vídeo".
+  const visibleCard = page.locator(
+    "section.wizard-card:not(.wizard-hidden)",
+  );
+  await visibleCard
+    .getByRole("button", { name: "Ver o vídeo", exact: true })
+    .click();
+  await page.locator(".review-overlay").waitFor();
   await page
     .getByRole("button", { name: "Reproduzir montagem", exact: true })
     .waitFor();
@@ -194,14 +227,44 @@ try {
   );
   await page.getByRole("button", { name: "Pausar", exact: true }).click();
   console.log("Continuous playback passed");
-  await page.getByLabel("Posição em segundos").fill("0.5");
+  // Fecha a revisão (o overlay cobre a tela) e volta ao card de Cortes.
+  await page
+    .getByRole("button", { name: "Voltar", exact: true })
+    .click();
+  await page.locator(".review-overlay").waitFor({ state: "detached" });
+  await page.getByLabel("Posição em segundos").waitFor({ state: "detached" });
   // O mudo mora na Timeline, recolhida em "Ver timeline" no card de Cortes.
   await page.getByText("Ver timeline", { exact: true }).click();
   await page.getByRole("button", { name: "Silenciar Vídeo principal", exact: true }).click();
   await page.waitForTimeout(150);
+  // Reabre a revisão para conferir: mutar não pode esconder a imagem.
+  await visibleCard
+    .getByRole("button", { name: "Ver o vídeo", exact: true })
+    .click();
+  await page.locator(".review-overlay").waitFor();
+  await page.getByLabel("Posição em segundos").fill("0.5");
+  await page.waitForTimeout(800);
   assert((await pixel())[0] > 200, "Muting video must not hide the picture");
+  await page
+    .getByRole("button", { name: "Voltar", exact: true })
+    .click();
+  await page.locator(".review-overlay").waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Ativar Vídeo principal", exact: true }).click();
   await page.screenshot({ path: `${output}/desktop.png` });
+  // Legendas (passo 5): o SRT vive aqui — anexa a legenda ao beat que
+  // cobre 0,5–1,5 s e cria o clipe de texto na timeline.
+  await page
+    .getByRole("button", { name: "Continuar para Legendas", exact: true })
+    .click();
+  await page
+    .getByLabel("Importar legendas SRT")
+    .setInputFiles(`${output}/legendas.srt`);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".clip-text").length === 1,
+  );
+  await page
+    .getByRole("button", { name: "Continuar para Publicação", exact: true })
+    .click();
   await page.reload();
   // Projeto com conteúdo abre na landing mínima.
   await page
@@ -337,7 +400,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 5; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 6; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -354,9 +417,12 @@ try {
         result: "passed",
         checks: [
           "minimal import card",
-          "import auto-adds media to montage and advances to Legendas",
-          "SRT captions in Legendas step",
-          "scrub across three scenes in Cortes (native video)",
+          "import auto-adds media to montage and advances to Corte seco",
+          "dry cut proposes 0 cuts on constant tones, skip advances",
+          "speed 1x keeps duration",
+          "volume Normal keeps audio",
+          "SRT captions in Legendas step (step 5)",
+          "scrub across three scenes in Cortes review overlay (native video)",
           "continuous playback",
           "mute video track in timeline",
           "persistent media after reload",

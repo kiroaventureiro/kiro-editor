@@ -29,22 +29,24 @@ const css = readFileSync(
   "utf8",
 );
 
-test("assistente tem 6 passos: Importação → Legendas → Cortes → Transições → Áudio → Publicação", () => {
+test("assistente tem 7 passos: Importação → Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação", () => {
   assert.match(
     appSrc,
-    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "legendas", label: "Legendas" \},\n  \{ id: "cortes", label: "Cortes" \},\n  \{ id: "transicoes", label: "Transições" \},\n  \{ id: "audio", label: "Áudio" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
+    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Corte seco" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "cortes", label: "Cortes" \},\n  \{ id: "legendas", label: "Legendas" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
   );
   assert.ok(!appSrc.includes('"escrita"'), "o passo Escrita não existe mais");
-  assert.match(appSrc, /Passo \$\{i \+ 1\} de 6/);
+  assert.match(appSrc, /Passo \$\{i \+ 1\} de 7/);
 });
 
-test("sessões: Legendas é um passo de verdade, Transições e Áudio são automáticos", () => {
+test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — nenhuma automática", () => {
   assert.match(
     sessionsSrc,
-    /"legendas",\n  "cortes",\n  "transicoes",\n  "audio",\n  "publicacao",/,
+    /"corte-seco",\n  "velocidade",\n  "volume",\n  "cortes",\n  "legendas",\n  "publicacao",/,
   );
-  assert.match(sessionsSrc, /legendas: \{ id: "legendas", label: "Legendas", shortcut: "1", available: true \}/);
+  assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Corte seco", shortcut: "1", available: true \}/);
   assert.ok(!sessionsSrc.includes('| "escrita"'), "a sessão Escrita não existe mais no modelo");
+  assert.ok(!sessionsSrc.includes('"transicoes"'), "a sessão Transições não existe mais no modelo");
+  assert.ok(!sessionsSrc.includes('"audio"'), "a sessão Áudio não existe mais no modelo");
   assert.match(
     sessionsSrc,
     /sessionStatus\(story: Story, session: SessionId\): SessionStatus/,
@@ -60,14 +62,18 @@ test("passo Legendas: revisão de legenda por beat, sem card de fala", () => {
   assert.ok(!panelSrc.includes("onSetHook"), "não há mais marcar gancho no painel");
 });
 
-test("importação: o vídeo já entra na montagem e o fluxo segue para Legendas", () => {
+test("importação: o vídeo já entra na montagem e o fluxo segue para Corte seco", () => {
   // Regressão 2026-12-07: o add é verificado — se o vídeo não entrar na
   // montagem, o aviso diz isso em vez de anunciar sucesso (o teste de
   // regex anterior casava só a chamada e não via a falha silenciosa).
-  assert.match(appSrc, /for \(const asset of imported\) if \(!add\(asset\)\) notAdded\.push\(asset\);/);
+  // Correção 2026-12-07 (prévia que não carrega): depois de guardar, o
+  // App confere se o blob voltou legível do IndexedDB.
+  assert.match(appSrc, /const saved = await getMediaBlob\(asset\.id\);/);
+  assert.match(appSrc, /if \(!add\(asset\)\) notAdded\.push\(asset\);/);
   assert.match(appSrc, /const landed = current\.current\.tracks\.some/);
   assert.match(appSrc, /Não foi possível colocar na montagem/);
   assert.match(appSrc, /setStep\(1\);/);
+  assert.match(appSrc, /vamos tirar os silêncios/);
   assert.ok(!appSrc.includes("onAddToTimeline"), "a seleção manual saiu do App");
   assert.ok(!librarySrc.includes("onAddToTimeline"), "a seleção manual saiu da Biblioteca");
   assert.ok(!librarySrc.includes("Adicionar ${a.name}"), "não há mais botão + por arquivo");

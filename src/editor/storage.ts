@@ -223,7 +223,7 @@ export function validateProject(value: unknown): KiroProject {
         (c.speed !== undefined && (c.speed < 0.25 || c.speed > 4)) ||
         (c.sourceIn ?? 0) < 0 ||
         (c.volume ?? 1) < 0 ||
-        (c.volume ?? 1) > 1
+        (c.volume ?? 1) > 1.5
       )
         throw new Error("Ajuste fora dos limites.");
       for (const key of ["text", "notes", "color"] as const)

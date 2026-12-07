@@ -219,21 +219,23 @@ test("SRT: a legenda anexa ao beat que ela cobre no tempo e vira fala", () => {
   assert.equal(textBeats[0].text, "Fim");
 });
 
-test("Sessões automáticas: Transições e Áudio têm padrão e futuro definidos", () => {
-  for (const id of ["transicoes", "audio"]) {
-    const meta = sessions.SESSION_META[id];
-    assert.equal(meta.available, false);
-    assert.ok(meta.autoNote, `${id} precisa do padrão aplicado`);
-    assert.ok(meta.autoFuture, `${id} precisa do que vem na Fase 2`);
-  }
-  for (const id of ["legendas", "cortes", "publicacao"]) {
+test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação são passos de verdade", () => {
+  for (const id of [
+    "corte-seco",
+    "velocidade",
+    "volume",
+    "cortes",
+    "legendas",
+    "publicacao",
+  ]) {
     assert.equal(sessions.SESSION_META[id].available, true);
   }
   assert.deepEqual(sessions.SESSION_ORDER, [
-    "legendas",
+    "corte-seco",
+    "velocidade",
+    "volume",
     "cortes",
-    "transicoes",
-    "audio",
+    "legendas",
     "publicacao",
   ]);
 });

@@ -1142,3 +1142,251 @@ body {
     width: 100%;
   }
 }
+
+/* ---- Estrutura v2 (2026-12-07): o editor trabalha por trás, o card
+   mostra o mínimo. Mesmos tokens H1 (vidro + laranja âmbar). ---- */
+
+/* Pílula "Trabalhando…" — discreta, no topo do card, enquanto o sistema
+   trabalha por trás (como a Navi: vê-se que está trabalhando, nada mais
+   aparece). */
+.working-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  border: 1px solid var(--glass-border);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.working-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: working-pulse 1.2s ease-in-out infinite;
+}
+@keyframes working-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* Revisão em tela cheia (§4.4): SÓ o vídeo + os controles de reprodução
+   + UM botão primário. Nada mais na tela enquanto assiste. */
+.review-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #23234f 0%, #17173a 55%, #10102a 100%);
+  padding: max(16px, env(safe-area-inset-top)) 16px
+    max(16px, env(safe-area-inset-bottom));
+}
+.review-overlay-video {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.review-overlay-video > .preview-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.review-overlay-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+.review-overlay-actions > .primary {
+  width: 100%;
+  min-height: 56px;
+  font-size: 18px;
+}
+.review-secondary {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 10px;
+  cursor: pointer;
+}
+
+/* Prévia mínima: só o vídeo + o transporte (play, voltar, tempo) — sem
+   cabeçalho, sem zona segura, sem controles de formato/qualidade. */
+.preview-minimal .preview-heading {
+  display: none;
+}
+
+/* Resultado do corte seco / da velocidade: uma linha, laranja, grossa. */
+.drycut-result,
+.panel-result {
+  margin: 0;
+  color: var(--accent-soft);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+/* Velocidade: 5 presets de um toque, lado a lado (quebram linha no celular). */
+.speed-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.speed-presets > button {
+  flex: 1 1 0;
+  min-width: 56px;
+  min-height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.speed-presets > button.active {
+  border-color: var(--accent);
+  background: var(--accent-gradient);
+  color: #fff;
+}
+
+/* Volume: três níveis, mesmo padrão dos presets de velocidade. */
+.volume-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.volume-levels > button {
+  flex: 1 1 0;
+  min-width: 72px;
+  min-height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.volume-levels > button.active {
+  border-color: var(--accent);
+  background: var(--accent-gradient);
+  color: #fff;
+}
+
+/* "Avançado" do corte seco: discreto, recolhido por padrão. */
+.advanced-details {
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: rgba(46, 46, 99, 0.35);
+  font-size: 14px;
+  color: var(--muted);
+}
+.advanced-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink);
+}
+.advanced-details label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+.advanced-details input {
+  background: var(--glass-input);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 8px 10px;
+  font-size: 15px;
+}
+.advanced-details button {
+  margin-top: 10px;
+  background: transparent;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Transição entre cenas (passo Cortes): uma chave só. */
+.transition-toggle {
+  display: flex;
+  gap: 8px;
+}
+.transition-toggle > button {
+  flex: 1 1 0;
+  min-height: 48px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.transition-toggle > button.active {
+  border-color: var(--accent);
+  background: var(--accent-gradient);
+  color: #fff;
+}
+
+/* Erro de carregamento da prévia: nunca uma caixa preta — diz o que
+   aconteceu e o que fazer, com os dois caminhos (tentar de novo, ou
+   excluir e importar de novo). */
+.preview-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 28px 20px;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  color: var(--ink);
+}
+.preview-error strong {
+  font-size: 17px;
+}
+.preview-error p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.preview-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.preview-error-actions > button {
+  min-height: 48px;
+  border-radius: 14px;
+  padding: 0 18px;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.preview-error-actions > button:not(.primary) {
+  background: transparent;
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+}

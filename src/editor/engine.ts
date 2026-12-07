@@ -1,5 +1,46 @@
 import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
+import { getMediaBlob } from "./storage";
+
+/**
+ * Falha ao carregar uma mídia na prévia/exportação — com o arquivo e o
+ * motivo, para a interface oferecer um caminho (tentar de novo, ou
+ * excluir e importar de novo) em vez de uma prévia preta morta.
+ * - "missing": o arquivo não está mais salvo neste navegador.
+ * - "unreadable": o aparelho não conseguiu ler/decodificar o arquivo.
+ * - "timeout": o aparelho demorou demais para abrir o vídeo.
+ */
+export class MediaLoadError extends Error {
+  constructor(
+    public assetId: string,
+    public assetName: string,
+    public kind: "missing" | "unreadable" | "timeout",
+  ) {
+    super(
+      kind === "missing"
+        ? `O arquivo "${assetName}" não está mais salvo neste navegador.`
+        : kind === "unreadable"
+          ? `Não foi possível ler ${assetName}.`
+          : `Não foi possível carregar ${assetName}.`,
+    );
+    this.name = "MediaLoadError";
+  }
+}
+
+export function isMediaLoadError(e: unknown): e is MediaLoadError {
+  return e instanceof MediaLoadError;
+}
+
+/**
+ * Volume efetivo do clipe (0–1,5): o nível "Alto" do card Volume é
+ * 1,4× — acima de 1, o ganho passa pelo GainNode (a prévia e a
+ * exportação usam esse caminho). O `media.volume` continua limitado a
+ * 1 pelo navegador; quem chama usa `clamp(effectiveVolume(c), 0, 1)`
+ * para ele.
+ */
+export function effectiveVolume(clip: Clip): number {
+  return clamp(clip.volume ?? 1, 0, 1.5);
+}
 
 type Resource = HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
 /**
@@ -28,6 +69,8 @@ export class Composition {
   private destination?: MediaStreamAudioDestinationNode;
   private disposed = false;
   private failure?: Error;
+  /** URLs de blob criadas nesta composição — revogadas no dispose. */
+  private mediaUrls = new Map<string, string>();
   /** Último tempo-alvo do sync/seek — o vídeo ativo é lido a partir dele. */
   private targetTime = 0;
   /** Quantos play() foram abortados em seguida (iOS: seek + play brigando). */
@@ -44,18 +87,38 @@ export class Composition {
         .map(async (c) => {
           if (!c.assetId) return;
           const asset = assets.get(c.assetId);
-          if (!asset?.path)
-            throw new Error(`Reconecte a mídia: ${asset?.name ?? c.name}`);
+          // Correção 2026-12-07 (prévia que não carrega): a mídia é
+          // re-resolvida do IndexedDB a cada prepare, com uma URL nova —
+          // nunca se confia numa URL de blob guardada, que pode ter
+          // expirado ou apontar para um arquivo que não existe mais. Sem
+          // blob salvo, o erro é "missing" (com o arquivo e o motivo) em
+          // vez de uma prévia preta sem explicação.
+          const blob = await getMediaBlob(c.assetId);
+          if (!blob || blob.size === 0)
+            throw new MediaLoadError(
+              c.assetId ?? "",
+              asset?.name ?? c.name,
+              "missing",
+            );
+          const url = URL.createObjectURL(blob);
+          this.mediaUrls.set(c.id, url);
           const element =
-            asset.type === "image"
+            asset?.type === "image"
               ? new Image()
-              : document.createElement(asset.type);
+              : document.createElement(asset?.type ?? "video");
           this.resources.set(c.id, element);
-          element.src = asset.path;
-          if (element instanceof HTMLImageElement) await element.decode();
-          else {
-            element.preload = "auto";
-            if (element instanceof HTMLVideoElement) element.playsInline = true;
+          if (element instanceof HTMLImageElement) {
+            element.src = url;
+            await element.decode();
+            return;
+          }
+          // O preload vai ANTES do src: com o padrão (só metadados), o
+          // navegador pode nunca buscar o primeiro quadro e a prévia
+          // fica presa abaixo de readyState 2 até o tempo esgotar.
+          element.preload = "auto";
+          if (element instanceof HTMLVideoElement) element.playsInline = true;
+          element.src = url;
+          {
             // Espera o canplay (readyState >= 3): o loadeddata (>= 2) só
             // garante os metadados — o primeiro quadro decodificado é o
             // que demora no HEVC do iPhone. Se o tempo esgotar, segue com
@@ -66,7 +129,11 @@ export class Composition {
                 if (element.readyState >= 2) resolve();
                 else
                   reject(
-                    new Error(`Não foi possível carregar ${asset.name}.`),
+                    new MediaLoadError(
+                      c.assetId ?? "",
+                      asset?.name ?? c.name,
+                      "timeout",
+                    ),
                   );
               }, 15000);
               const cleanup = () => {
@@ -79,15 +146,25 @@ export class Composition {
                 cleanup();
                 resolve();
               };
+              // loadeddata = primeiro quadro disponível (readyState 2):
+              // já basta para mostrar o vídeo — não precisa esperar o
+              // canplay (3), que no HEVC do iPhone pode demorar quando o
+              // elemento ainda não está visível/tocando.
               element.onloadeddata = () => {
-                if (element.readyState >= 3) {
+                if (element.readyState >= 2) {
                   cleanup();
                   resolve();
                 }
               };
               element.onerror = () => {
                 cleanup();
-                reject(new Error(`Não foi possível ler ${asset.name}.`));
+                reject(
+                  new MediaLoadError(
+                    c.assetId ?? "",
+                    asset?.name ?? c.name,
+                    "unreadable",
+                  ),
+                );
               };
               if (element.readyState >= 3) {
                 cleanup();
@@ -197,11 +274,11 @@ export class Composition {
         const gain = this.gains.get(c.id);
         if (gain)
           gain.gain.value = audible
-            ? clamp(c.volume ?? 1, 0, 1) * envelope(c, time)
+            ? effectiveVolume(c) * envelope(c, time)
             : 0;
         else
           media.volume = audible
-            ? clamp(c.volume ?? 1, 0, 1) * envelope(c, time)
+            ? clamp(effectiveVolume(c), 0, 1) * envelope(c, time)
             : 0;
         if (!active || !playing) media.pause();
         if (!active) continue;
@@ -369,6 +446,8 @@ export class Composition {
       }
     this.resources.clear();
     this.gains.clear();
+    for (const url of this.mediaUrls.values()) URL.revokeObjectURL(url);
+    this.mediaUrls.clear();
     void this.context?.close();
   }
 }

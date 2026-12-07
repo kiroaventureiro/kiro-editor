@@ -1,31 +1,38 @@
 /**
- * KIRO Editor — Fase 1 (revisão radical-mínima, 2026-12-06): só o card.
+ * KIRO Editor — estrutura v2 (2026-12-07): o editor trabalha por trás,
+ * o card mostra o mínimo.
  *
- * Layout: tela cheia preta (100dvh, sem rolagem da página) → UM card roxo
- * centralizado por vez, que rola POR DENTRO. Não há faixa superior, nem
- * cabeçalho de passo, nem texto de passo: no assistente, só o card aparece,
- * e cada card só tem a informação da sua etapa — nada de excesso. A home é
- * mínima — só o logo, uma linha curta e UM botão para começar a edição; os
- * projetos existentes ficam num link discreto.
+ * Layout: tela cheia (100dvh, sem rolagem da página) → UM card por vez,
+ * sem faixa superior nem cabeçalho de passo: só o card aparece, e cada
+ * card só tem a informação da sua etapa — nada de excesso. A home é
+ * mínima — só o logo, uma linha curta e UM botão para começar a edição;
+ * os projetos existentes ficam num link discreto.
  *
- * Passos (6): 0 Importação → 1 Legendas → 2 Cortes → 3 Transições →
- * 4 Áudio → 5 Publicação. A Importação é só a zona de importação e os
- * arquivos importados — o vídeo importado já entra na montagem como
- * primeiro beat, sem precisar selecionar nada; o SRT vive no passo
- * Legendas; o formato do projeto é escolhido no passo Publicação, junto
- * ao preset.
+ * Passos (7): 0 Importação → 1 Corte seco → 2 Velocidade → 3 Volume →
+ * 4 Cortes → 5 Legendas → 6 Publicação. A Importação é só a zona de
+ * importação — o vídeo importado já entra na montagem como primeiro
+ * beat, sem precisar selecionar nada. O corte seco mostra a PROPOSTA
+ * antes de aplicar: o sistema corta por trás e apresenta SÓ o vídeo,
+ * em tela cheia, para a pessoa assistir e aprovar (ou não cortar).
+ * A regra da prévia vale para todos os cards: a prévia é só o vídeo +
+ * os controles de reprodução (play, voltar, tempo) — e o vídeo tem que
+ * carregar e tocar; uma prévia que não carrega é bug, não estado válido
+ * (se não carregar, a prévia diz por quê e o que fazer).
  *
  * A história continua sendo a fonte da verdade (Fase 0): importar e
  * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
  * timeline escrevem de volta nos beats.
  *
- * Compatibilidade com o teste e2e (tests/browser.mjs): a MediaLibrary e a
- * Timeline ficam montadas no DOM em TODOS os passos (dentro dos cards de
- * Importação e de Cortes, ocultas fora deles) — o teste conta `.asset-card`
- * e `.clip` depois do reload, na landing. O Preview é uma instância só por
- * vez e aparece nos cards de Legendas, Cortes e Publicação. A navegação do
- * teste usa os botões do rodapé de cada card ("Continuar para …") e o
- * atalho de teclado 6 para ir à Publicação; a exportação abre pelo botão
+ * Compatibilidade com o teste e2e (tests/browser.mjs): a MediaLibrary e
+ * a Timeline ficam montadas no DOM em TODOS os passos (dentro dos cards
+ * de Importação e de Cortes, ocultas fora deles) — o teste conta
+ * `.asset-card` e `.clip` depois do reload, na landing. A PRÉVIA é uma
+ * instância só por vez (correção 2026-12-07: três instâncias montadas
+ * ao mesmo tempo disputavam o decodificador de hardware do iPhone e a
+ * prévia visível não carregava o .mov HEVC) — ela só monta no passo
+ * ativo, ou na revisão em tela cheia. A navegação do teste usa os
+ * botões do rodapé de cada card ("Continuar para …") e o atalho de
+ * teclado 7 para ir à Publicação; a exportação abre pelo botão
  * "Exportar episódio" do passo Publicação.
  */
 import {
@@ -44,9 +51,12 @@ import {
 } from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
-import ClipAdjustments from "./components/ClipAdjustments";
 import Timeline from "./components/Timeline";
-import SessionsPanel, { type ExportSummary } from "./components/SessionsPanel";
+import SessionsPanel, {
+  type DryCutPanelState,
+  type ExportSummary,
+  type TransitionMode,
+} from "./components/SessionsPanel";
 import { createEmptyProject, projectPresets } from "./editor/project";
 import type { Clip, KiroProject, MediaAsset, ProjectSettings } from "./editor/types";
 import { historyReducer } from "./editor/history";
@@ -62,11 +72,10 @@ import {
   createEpisode,
   duplicateBeat,
   ensureImportTarget,
+  episodeDuration,
   findBeat,
   findBeatByClip,
   migrateLegacyProject,
-  moveBeat,
-  moveBeatToScene,
   removeBeat,
   restoreCut,
   splitBeat,
@@ -99,6 +108,7 @@ import {
   cleanProject,
   deleteMedia,
   download,
+  getMediaBlob,
   getProject,
   hydrate,
   inspectFile,
@@ -108,6 +118,21 @@ import {
   saveProject,
   validateProject,
 } from "./editor/storage";
+import {
+  analyzeVideoAudio,
+  applyDryCut,
+  DEFAULT_DRY_CUT_OPTIONS,
+  proposeDryCut,
+  speechSpansFromBeat,
+  type DryCutOptions,
+  type DryCutProposal,
+} from "./editor/drycut";
+import {
+  applySpeed,
+  applyVolumeLevel,
+  episodeDurationAfterSpeed,
+  type VolumeLevel,
+} from "./editor/ritmo";
 import { recordingFormat, renderVideo } from "./editor/engine";
 
 const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[] = [
@@ -120,27 +145,16 @@ const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[]
   { value: "21:9", label: "Ultrawide · 21:9" },
 ];
 
-/** Os 6 passos do assistente — um card por vez, sempre nesta ordem. */
+/** Os 7 passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
-  { id: "legendas", label: "Legendas" },
+  { id: "corte-seco", label: "Corte seco" },
+  { id: "velocidade", label: "Velocidade" },
+  { id: "volume", label: "Volume" },
   { id: "cortes", label: "Cortes" },
-  { id: "transicoes", label: "Transições" },
-  { id: "audio", label: "Áudio" },
+  { id: "legendas", label: "Legendas" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
-
-/** O padrão automático de cada sessão automática, como opção selecionada. */
-const AUTO_OPTION: Record<string, { title: string; note: string }> = {
-  transicoes: {
-    title: "Corte seco entre cenas — automático",
-    note: "As cenas são ligadas por corte seco, sem transição aplicada.",
-  },
-  audio: {
-    title: "Áudio original — automático",
-    note: "Sem redução automática de volume durante a fala.",
-  },
-};
 
 export default function App() {
   const [history, dispatch] = useReducer(historyReducer, undefined, () => ({
@@ -156,8 +170,7 @@ export default function App() {
     [selected, setSelected] = useState<string[]>([]),
     [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false);
-  const [notice, setNotice] = useState(""),
-    [focus, setFocus] = useState(false);
+  const [notice, setNotice] = useState("");
   const [projects, setProjects] = useState<KiroProject[] | null>(null),
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
@@ -180,6 +193,26 @@ export default function App() {
     [selectedBeatId, setSelectedBeatId] = useState<string | null>(null),
     [exportSummary, setExportSummary] = useState<ExportSummary | null>(null);
   const [targetTrack, setTargetTrack] = useState("video-1");
+  // Estrutura v2 — corte seco: a análise roda por trás (o card mostra
+  // só a pílula "Trabalhando…"), a proposta é mostrada antes de aplicar
+  // e o vídeo cortado é apresentado em tela cheia para aprovar.
+  const [dryCut, setDryCut] = useState<DryCutPanelState | null>(null),
+    // A energia do áudio analisada (guardada para recalcular a proposta
+    // quando o "Avançado" muda, sem decodificar de novo).
+    [dryCutEnergy, setDryCutEnergy] = useState<{
+      energy: number[];
+      windowSeconds: number;
+      beatId: string;
+    } | null>(null),
+    // A revisão em tela cheia: SÓ o vídeo + os controles de reprodução
+    // + o botão de aprovar. Nada mais na tela enquanto assiste.
+    [review, setReview] = useState<
+      | null
+      | {
+          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas";
+          draftStory: Story | null;
+        }
+    >(null);
   const abort = useRef<AbortController | null>(null),
     dirty = useRef(false),
     ready = useRef(false),
@@ -327,24 +360,6 @@ export default function App() {
   const updateEpisodeFields = (patch: Partial<Episode>) => {
     editStory((s) => updateEpisode(s, activeEpisode(s).id, patch));
   };
-  const moveBeatHandler = (beatId: string, direction: -1 | 1) => {
-    const s = current.current.story ?? migrateLegacyProject(current.current);
-    const result = moveBeat(s, beatId, direction);
-    if (!result.moved) {
-      setNotice("O beat já está no limite da cena.");
-      return;
-    }
-    edit((p) => applyStoryToProject(p, result.story));
-  };
-  const moveBeatToSceneHandler = (beatId: string, direction: -1 | 1) => {
-    const s = current.current.story ?? migrateLegacyProject(current.current);
-    const result = moveBeatToScene(s, beatId, direction);
-    if (!result.moved) {
-      setNotice("Não há outra cena nessa direção.");
-      return;
-    }
-    edit((p) => applyStoryToProject(p, result.story));
-  };
   const cutBeat = (
     beatId: string,
     opts?: { confirmRequired?: boolean; confirmHook?: boolean; reason?: string },
@@ -376,7 +391,7 @@ export default function App() {
   };
   const goToBeat = (beatId: string) => {
     setScreen("wizard");
-    setStep(1); // Legendas
+    setStep(5); // Legendas
     selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
@@ -702,7 +717,7 @@ export default function App() {
         );
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // No passo Cortes, as setas ↑↓ andam entre os beats.
-        if (screen === "wizard" && step === 2 && story) {
+        if (screen === "wizard" && step === 4 && story) {
           const beats = allBeats(story);
           const idx = beats.findIndex((b) => b.id === selectedBeatId);
           const next =
@@ -715,18 +730,22 @@ export default function App() {
           }
         }
       } else if (e.key >= "1" && e.key <= "6") {
-        // Atalhos das sessões (1–6): Legendas..Publicação.
+        // Atalhos dos passos (1–6): Corte seco..Publicação.
         e.preventDefault();
         goStep(Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
-        // Enter avança um passo no assistente.
-        if (screen === "wizard") {
+        // Enter avança um passo no assistente (nunca com a revisão aberta).
+        if (screen === "wizard" && !review) {
           e.preventDefault();
           goStep(step + 1);
         }
       } else if (e.key === "Escape") {
-        // Esc volta um passo; no primeiro passo, volta para o Início.
-        if (screen === "wizard") {
+        // Esc fecha a revisão primeiro; depois volta um passo; no
+        // primeiro passo, volta para o Início.
+        if (review) {
+          e.preventDefault();
+          setReview(null);
+        } else if (screen === "wizard") {
           e.preventDefault();
           if (step > 0) goStep(step - 1);
           else goHome();
@@ -810,15 +829,32 @@ export default function App() {
     if (imported.length) {
       // Importou, já está na montagem (2026-12-06): o vídeo entra como
       // beat na última cena — primeiro clipe/beat, quando é o primeiro
-      // arquivo — e o fluxo já segue para a edição (passo Legendas).
+      // arquivo — e o fluxo já segue para a edição (passo Corte seco).
       // Não existe mais "selecionar o vídeo" depois de importar: quem
       // importa, já está editando. O botão "+" da biblioteca saiu junto.
       // Regressão 2026-12-07: o add é verificado — se o vídeo não entrar
       // na montagem, o aviso diz isso em vez de anunciar sucesso, e o
-      // fluxo só avança para Legendas quando pelo menos um vídeo entrou.
+      // fluxo só avança para Corte seco quando pelo menos um vídeo entrou.
+      // Correção 2026-12-07 (prévia que não carrega): depois de guardar,
+      // confere se o blob voltou legível do IndexedDB — se o arquivo não
+      // foi salvo direito, quem importa fica sabendo na hora, em vez de
+      // descobrir só na prévia preta.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
-      for (const asset of imported) if (!add(asset)) notAdded.push(asset);
+      for (const asset of imported) {
+        const saved = await getMediaBlob(asset.id);
+        if (!saved || saved.size === 0) {
+          failures.push(
+            `"${asset.name}" não foi salvo neste navegador — importe de novo.`,
+          );
+          notAdded.push(asset);
+          continue;
+        }
+        if (!add(asset)) notAdded.push(asset);
+      }
       if (notAdded.length < imported.length) {
+        // Vídeo novo → a análise do corte seco recomeça do zero.
+        setDryCut(null);
+        dryCutRun.current = null;
         setScreen("wizard");
         setStep(1);
       }
@@ -831,11 +867,11 @@ export default function App() {
     const parts: string[] = [];
     if (addedAssets.length === 1)
       parts.push(
-        `"${addedAssets[0].name}" importado e já na montagem — revise a legenda.`,
+        `"${addedAssets[0].name}" importado e já na montagem — vamos tirar os silêncios.`,
       );
     else if (addedAssets.length > 1)
       parts.push(
-        `${addedAssets.length} arquivos importados e já na montagem — revise a legenda.`,
+        `${addedAssets.length} arquivos importados e já na montagem — vamos tirar os silêncios.`,
       );
     if (notAdded.length)
       parts.push(
@@ -940,15 +976,17 @@ export default function App() {
     setSelectedBeatId(null);
     setExportSummary(null);
     setExportConfirm(false);
+    setDryCut(null);
+    dryCutRun.current = null;
     const withStory = ensureStory(p);
     current.current = withStory;
     dispatch({ type: "load", project: withStory });
     setProjects(null);
     setPresetId(defaultPresetFor(withStory.settings).id);
-    // Retoma onde parou: com beats, direto nos Cortes; vazio, na Importação.
+    // Retoma onde parou: com beats, direto no Corte seco; vazio, na Importação.
     const beats = withStory.story ? allBeats(withStory.story).length : 0;
     setScreen("wizard");
-    setStep(beats ? 2 : 0);
+    setStep(beats ? 1 : 0);
   };
   /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
   const newEpisode = () => {
@@ -964,6 +1002,8 @@ export default function App() {
     setSelectedBeatId(null);
     setTime(0);
     setPlaying(false);
+    setDryCut(null);
+    dryCutRun.current = null;
     setScreen("wizard");
     setStep(0);
     setNotice("Novo episódio criado. Importe o vídeo para começar.");
@@ -1016,6 +1056,210 @@ export default function App() {
     } catch (e) {
       setNotice(error(e));
     }
+  };
+  /**
+   * Estrutura v2 — corte seco: a análise roda por trás quando o passo
+   * abre (o card mostra só a pílula "Trabalhando…"); a proposta é
+   * mostrada antes de aplicar e o vídeo cortado é apresentado em tela
+   * cheia para aprovar. O corte seco vale para o primeiro beat de vídeo
+   * do episódio (o vídeo importado).
+   */
+  const dryCutRun = useRef<string | null>(null);
+  const firstVideoBeat = (): Beat | null => {
+    const s = current.current.story;
+    if (!s) return null;
+    return (
+      allBeats(s).find(
+        (b) => b.clip.type === "video" && b.clip.assetId,
+      ) ?? null
+    );
+  };
+  useEffect(() => {
+    if (screen !== "wizard" || step !== 1 || dryCut || !story) return;
+    const beat = firstVideoBeat();
+    if (!beat || dryCutRun.current === beat.id) return;
+    dryCutRun.current = beat.id;
+    setDryCut({ status: "working", options: DEFAULT_DRY_CUT_OPTIONS });
+    // Sem flag `alive` de limpeza: o efeito re-roda a cada edição da
+    // história, e a limpeza mataria a análise em curso (o setDryCut de
+    // "working" já re-renderiza e dispararia a limpeza). A guarda é o
+    // próprio dryCutRun: um resultado atrasado de outro vídeo é descartado.
+    void (async () => {
+      try {
+        const blob = await getMediaBlob(beat.clip.assetId!);
+        if (!blob || blob.size === 0)
+          throw new Error(
+            "O arquivo do vídeo não está salvo neste navegador — importe de novo.",
+          );
+        const analysis = await analyzeVideoAudio(blob);
+        if (dryCutRun.current !== beat.id) return;
+        const proposal = proposeDryCut(
+          beat.id,
+          beat.clip.duration,
+          analysis.energy,
+          analysis.windowSeconds,
+          speechSpansFromBeat(beat),
+          DEFAULT_DRY_CUT_OPTIONS,
+        );
+        setDryCutEnergy({
+          energy: analysis.energy,
+          windowSeconds: analysis.windowSeconds,
+          beatId: beat.id,
+        });
+        setDryCut({
+          status: "proposed",
+          proposal,
+          options: DEFAULT_DRY_CUT_OPTIONS,
+        });
+      } catch (e) {
+        if (dryCutRun.current !== beat.id) return;
+        setDryCut({
+          status: "error",
+          error:
+            e instanceof Error
+              ? e.message
+              : "Não foi possível analisar o áudio — siga sem o corte seco.",
+          options: DEFAULT_DRY_CUT_OPTIONS,
+        });
+      }
+    })();
+  }, [screen, step, dryCut, story]);
+  /** Optar por não cortar os silêncios e seguir para Velocidade. */
+  const skipDryCut = () => {
+    updateEpisodeFields({
+      dryCut: {
+        applied: false,
+        removedSeconds: 0,
+        silenceCount: 0,
+        at: new Date().toISOString(),
+      },
+    });
+    setDryCut((d) => (d ? { ...d, status: "skipped" } : d));
+    setReview(null);
+    goStep(2);
+  };
+  /** Abrir a revisão em tela cheia do vídeo com o corte aplicado. */
+  const openDryCutReview = () => {
+    const s = current.current.story;
+    const proposal = dryCut?.proposal;
+    if (!s || !proposal) return;
+    const result = applyDryCut(s, proposal);
+    setTime(0);
+    setPlaying(false);
+    setReview({ kind: "corte-seco", draftStory: result.story });
+  };
+  /** Abrir a revisão em tela cheia do vídeo como está agora. */
+  const openReview = (
+    kind: "velocidade" | "volume" | "cortes" | "legendas",
+  ) => {
+    setTime(0);
+    setPlaying(false);
+    setReview({ kind, draftStory: null });
+  };
+  /** Aprovar o que a revisão mostrou e avançar um passo. */
+  const confirmReview = () => {
+    if (!review) return;
+    if (review.kind === "corte-seco" && review.draftStory) {
+      const proposal = dryCut?.proposal;
+      edit((p) => applyStoryToProject(p, review.draftStory!));
+      if (proposal)
+        updateEpisodeFields({
+          dryCut: {
+            applied: true,
+            removedSeconds: proposal.removedSeconds,
+            silenceCount: proposal.silenceCount,
+            at: new Date().toISOString(),
+          },
+        });
+      setDryCut((d) => (d ? { ...d, status: "applied" } : d));
+    }
+    setReview(null);
+    setPlaying(false);
+    setTime(0);
+    goStep(step + 1);
+  };
+  /** Desfazer o corte seco aplicado (restaura os silêncios). */
+  const undoDryCut = () => {
+    const s = current.current.story;
+    if (!s) return;
+    let next = s;
+    for (const rec of s.cutLog.filter(
+      (c) => !c.restored && c.reason?.startsWith("Corte seco:"),
+    ))
+      next = restoreCut(next, rec.id);
+    edit((p) => applyStoryToProject(p, next));
+    updateEpisodeFields({ dryCut: null });
+    setDryCut((d) => (d ? { ...d, status: "proposed" } : d));
+  };
+  /** Recalcular a proposta com as opções do "Avançado". */
+  const reproposeDryCut = (opts: DryCutOptions) => {
+    const s = current.current.story;
+    const energy = dryCutEnergy;
+    if (!s || !energy) return;
+    const beat = findBeat(s, energy.beatId)?.beat;
+    if (!beat) return;
+    const proposal = proposeDryCut(
+      beat.id,
+      beat.clip.duration,
+      energy.energy,
+      energy.windowSeconds,
+      speechSpansFromBeat(beat),
+      opts,
+    );
+    setDryCut({ status: "proposed", proposal, options: opts });
+  };
+  /** Velocidade: um toque, absoluta — as legendas acompanham sozinhas. */
+  const changeEpisodeSpeed = (speed: number) => {
+    editStory((s) => applySpeed(s, speed));
+  };
+  const durationForSpeed = (speed: number) => {
+    const s = current.current.story;
+    return s ? episodeDurationAfterSpeed(s, speed) : 0;
+  };
+  /** Volume: um nível — a música fica na metade da voz (ducking). */
+  const changeVolume = (level: VolumeLevel) => {
+    editStory((s) => applyVolumeLevel(s, level));
+  };
+  /** Transição entre cenas: corte seco ou com fade (dissolve). */
+  const changeTransitionMode = (mode: TransitionMode) => {
+    const s = current.current.story;
+    if (!s) return;
+    const ep = activeEpisode(s);
+    editStory((prev) => ({
+      ...prev,
+      episodes: prev.episodes.map((e) =>
+        e.id === ep.id
+          ? {
+              ...e,
+              transitionMode: mode,
+              transitionType: mode === "com-transicao" ? "fade" : undefined,
+              scenes: e.scenes.map((sc) => ({
+                ...sc,
+                transitionOut:
+                  mode === "com-transicao" ? "fade" : undefined,
+              })),
+            }
+          : e,
+      ),
+    }));
+  };
+  /**
+   * Correção 2026-12-07 (prévia que não carrega): excluir o arquivo com
+   * problema e voltar para a Importação, para importar de novo — um
+   * caminho limpo, em vez de uma prévia preta morta com só um erro.
+   */
+  const repairMedia = (assetId: string) => {
+    const asset = current.current.assets.find((a) => a.id === assetId);
+    if (!asset) return;
+    setReview(null);
+    setPlaying(false);
+    setDryCut(null);
+    dryCutRun.current = null;
+    deleteAsset(asset, true);
+    goStep(0);
+    setNotice(
+      `"${asset.name}" excluído. Importe o arquivo de novo para continuar editando.`,
+    );
   };
   const exportVideo = async () => {
     setPlaying(false);
@@ -1081,14 +1325,20 @@ export default function App() {
     setResolution(next.resolution);
   };
   // Props compartilhadas pelos cards do assistente.
+  // Estrutura v2: a prévia é mínima — só o vídeo + os controles de
+  // reprodução (play, voltar, tempo), nada mais. E monta UMA instância
+  // por vez (correção 2026-12-07: três instâncias montadas ao mesmo
+  // tempo disputavam o decodificador do iPhone e a prévia visível não
+  // carregava o .mov HEVC). Se o vídeo não carregar, a prévia diz por
+  // quê e o que fazer (onRepairMedia), nunca é uma caixa preta.
   const previewProps = {
     project,
     time,
     playing,
     onTime: setTime,
     onPlaying: setPlaying,
-    focus,
-    onFocus: () => setFocus((v) => !v),
+    minimal: true,
+    onRepairMedia: repairMedia,
     selectedClip: locked ? undefined : selectedClip,
     onTransform: updateClip,
     onBegin: begin,
@@ -1108,11 +1358,13 @@ export default function App() {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
     onUpdateEpisode: updateEpisodeFields,
-    onMoveBeat: moveBeatHandler,
-    onMoveBeatToScene: moveBeatToSceneHandler,
     onCutBeat: cutBeat,
     onRestoreCut: restoreCutEntry,
     onSelectBeat: selectBeat,
+    onPreviewBeat: (beatId: string) => {
+      selectBeat(beatId);
+      openReview("cortes");
+    },
     onGoToBeat: goToBeat,
     onOpenExport: requestExport,
     presetId: activePreset.id,
@@ -1134,6 +1386,26 @@ export default function App() {
     onEnd: end,
     exportConfirm,
     onExportConfirmChange: setExportConfirm,
+    // Estrutura v2: corte seco, velocidade, volume, transições.
+    dryCut,
+    onDryCutSkip: skipDryCut,
+    onDryCutReview: openDryCutReview,
+    onDryCutUndoAll: undoDryCut,
+    onDryCutAdvanced: reproposeDryCut,
+    speed: episode?.speed,
+    onSpeedChange: changeEpisodeSpeed,
+    durationForSpeed,
+    volumeLevel: episode?.volumeLevel,
+    onVolumeChange: changeVolume,
+    transitionMode: episode?.transitionMode ?? "corte-seco",
+    onTransitionModeChange: changeTransitionMode,
+    onReviewVideo: () => {
+      if (step === 1) openDryCutReview();
+      else if (step === 2) openReview("velocidade");
+      else if (step === 3) openReview("volume");
+      else if (step === 4) openReview("cortes");
+      else if (step === 5) openReview("legendas");
+    },
   };
   const timelineProps = {
     project,
@@ -1181,19 +1453,6 @@ export default function App() {
       setTargetTrack(id);
     },
   };
-  // Legenda ativa no instante atual — o passo Legendas mostra a prévia
-  // com a legenda do beat em laranja, como no mockup H1.
-  const activeCaptionBeat = useMemo(() => {
-    if (!story) return null;
-    for (const beat of allBeats(story)) {
-      const start = beatStartTime(story, beat.id) ?? beat.clip.start;
-      if (time >= start && time < start + beat.clip.duration) return beat;
-    }
-    return null;
-  }, [story, time]);
-  const activeCaption = activeCaptionBeat
-    ? activeCaptionBeat.caption?.text ?? activeCaptionBeat.text
-    : "";
   const stepFooter = (i: number) => (
     <div className="wizard-card-footer">
       <button onClick={() => (i === 0 ? goHome() : goStep(i - 1))}>
@@ -1215,14 +1474,22 @@ export default function App() {
     </div>
   );
   /**
-   * O conteúdo de cada passo (6 passos, 2026-12-06). Todos os cards
-   * ficam montados no DOM (o ativo visível, os demais ocultos): a
-   * MediaLibrary (Importação) e a Timeline (Cortes) precisam existir
-   * sempre — o teste e2e conta `.asset-card` e `.clip` depois do
-   * reload, na landing. O Preview é uma instância só por vez e aparece
-   * nos passos 1, 2 e 5.
+   * O conteúdo de cada passo (7 passos, estrutura v2 2026-12-07). Todos
+   * os cards ficam montados no DOM (o ativo visível, os demais ocultos):
+   * a MediaLibrary (Importação) e a Timeline (Cortes) precisam existir
+   * sempre — o teste e2e conta `.asset-card` e `.clip` depois do reload,
+   * na landing. A PRÉVIA é uma instância só por vez — ela só monta no
+   * passo ativo (Publicação) ou na revisão em tela cheia (o overlay):
+   * três instâncias montadas ao mesmo tempo disputavam o decodificador
+   * do iPhone e a prévia visível não carregava o .mov HEVC.
+   *
+   * Cada card mostra só UMA decisão + o resultado em uma linha + um
+   * botão; o trabalho roda por trás (pílula "Trabalhando…") e o vídeo é
+   * apresentado em tela cheia, pelo botão "Ver o vídeo", para aprovar.
    */
   const stepBody = (i: number) => {
+    // A prévia só monta no passo ativo — nunca junto com a revisão.
+    const showPreview = i === step && !review;
     if (i === 0)
       return (
         <>
@@ -1237,15 +1504,64 @@ export default function App() {
           {stepFooter(0)}
         </>
       );
+    // Corte seco: trabalha por trás, propõe antes de aplicar, revisa o
+    // vídeo em tela cheia. O "Trabalhando…" aparece no topo do card.
     if (i === 1)
       return (
         <>
-          <div className="wizard-preview wizard-preview-compact">
-            <Preview {...previewProps} />
-          </div>
-          {activeCaption && (
-            <p className="wizard-preview-caption">{activeCaption}</p>
+          {dryCut?.status === "working" && (
+            <p className="working-pill" role="status">
+              <span className="working-dot" aria-hidden="true" />
+              Trabalhando…
+            </p>
           )}
+          {story && (
+            <SessionsPanel story={story} session="corte-seco" {...panelProps} />
+          )}
+          {stepFooter(1)}
+        </>
+      );
+    // Velocidade: 5 presets de um toque; a legenda acompanha sozinha.
+    if (i === 2)
+      return (
+        <>
+          {story && (
+            <SessionsPanel story={story} session="velocidade" {...panelProps} />
+          )}
+          {stepFooter(2)}
+        </>
+      );
+    // Volume: um controle só — Baixo · Normal · Alto.
+    if (i === 3)
+      return (
+        <>
+          {story && (
+            <SessionsPanel story={story} session="volume" {...panelProps} />
+          )}
+          {stepFooter(3)}
+        </>
+      );
+    // Cortes e transições: cortar por beat + a chave corte seco / com
+    // transição. A timeline fica montada no DOM neste passo (o e2e conta
+    // `.clip` depois do reload, na landing).
+    if (i === 4)
+      return (
+        <>
+          {story && (
+            <SessionsPanel story={story} session="cortes" {...panelProps} />
+          )}
+          <details className="timeline-details">
+            <summary>Ver timeline</summary>
+            <Timeline {...timelineProps} />
+          </details>
+          {stepFooter(4)}
+        </>
+      );
+    // Legendas: só revisão do texto, uma por vez — o vídeo já está
+    // feito, não se escreve fala. O SRT vive aqui.
+    if (i === 5)
+      return (
+        <>
           <label className="srt-import">
             Importar legendas SRT
             <input
@@ -1263,76 +1579,35 @@ export default function App() {
           {story && (
             <SessionsPanel story={story} session="legendas" {...panelProps} />
           )}
-          {stepFooter(1)}
+          {stepFooter(5)}
         </>
       );
-    if (i === 2)
-      return (
-        <>
-          <div className="wizard-preview">
-            <Preview {...previewProps} />
-          </div>
-          <ClipAdjustments
-            clip={selectedClip}
-            locked={locked}
-            onChange={updateClip}
-            onBegin={begin}
-            onEnd={end}
-          />
-          {story && (
-            <SessionsPanel story={story} session="cortes" {...panelProps} />
-          )}
-          <details className="timeline-details">
-            <summary>Ver timeline</summary>
-            <Timeline {...timelineProps} />
-          </details>
-          {stepFooter(2)}
-        </>
-      );
-    if (i === 3 || i === 4) {
-      const session = (["transicoes", "audio"] as const)[i - 3];
-      const option = AUTO_OPTION[session];
-      return (
-        <>
-          <div className="wizard-auto-option">
-            <span className="wizard-auto-check" aria-hidden="true">
-              ✓
-            </span>
-            <div>
-              <strong>{option.title}</strong>
-              <span>{option.note}</span>
-            </div>
-            <span className="wizard-auto-seal">Selecionado</span>
-          </div>
-          {story && (
-            <SessionsPanel story={story} session={session} {...panelProps} />
-          )}
-          {stepFooter(i)}
-        </>
-      );
-    }
+    // Publicação: check da história, capa, legenda e exportar. É o único
+    // passo com a prévia dentro do card (para escolher a capa vendo o
+    // quadro) — e só monta quando este é o passo ativo.
     return (
       <>
-        <div className="wizard-preview wizard-preview-hero">
-          <Preview {...previewProps} />
-        </div>
+        {showPreview && (
+          <div className="wizard-preview wizard-preview-hero">
+            <Preview {...previewProps} />
+          </div>
+        )}
         {story && (
           <SessionsPanel story={story} session="publicacao" {...panelProps} />
         )}
-        {stepFooter(5)}
+        {stepFooter(6)}
       </>
     );
   };
   const stepWidthClass = (i: number) => {
-    if (focus) return "wizard-card-xwide";
-    if (i === 5) return "wizard-card-xwide";
-    if (i === 2) return "wizard-card-wide";
+    if (i === 6) return "wizard-card-xwide";
+    if (i === 4) return "wizard-card-wide";
     return "";
   };
 
   if (!loaded) return <div className="loading">Abrindo seu estúdio…</div>;
   return (
-    <div className={`wizard-shell ${focus ? "wizard-focus" : ""}`}>
+    <div className="wizard-shell">
       <main className="wizard-main" inert={exportOpen || !!projects || busy}>
         <div
           className={`wizard-landing ${screen === "landing" ? "" : "wizard-hidden"}`}
@@ -1345,8 +1620,8 @@ export default function App() {
           </div>
           <span className="landing-accent-bar" aria-hidden="true" />
           <p>
-            Edite seu vídeo passo a passo: importe, legende, corte e
-            publique.
+            Edite seu vídeo passo a passo: importe, corte os silêncios,
+            acerte o ritmo e publique.
           </p>
           <button
             className="primary landing-start"
@@ -1365,11 +1640,51 @@ export default function App() {
             className={`wizard-card ${stepWidthClass(i)} ${
               screen === "wizard" && step === i ? "" : "wizard-hidden"
             }`}
-            aria-label={`Passo ${i + 1} de 6: ${meta.label}`}
+            aria-label={`Passo ${i + 1} de 7: ${meta.label}`}
           >
             {stepBody(i)}
           </section>
         ))}
+        {/* Revisão em tela cheia (estrutura v2 §4.4): SÓ o vídeo, com os
+         * controles de reprodução (play, voltar, tempo) e UM botão
+         * primário — "Aprovar e continuar". Nada mais na tela enquanto
+         * assiste. O "Não cortar os silêncios" só existe no corte seco;
+         * "Voltar" volta ao card, sem aplicar nada. */}
+        {review && (
+          <div
+            className="review-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Assistir ao vídeo"
+          >
+            <div className="review-overlay-video">
+              <Preview
+                {...previewProps}
+                project={
+                  review.draftStory
+                    ? applyStoryToProject(project, review.draftStory)
+                    : project
+                }
+              />
+            </div>
+            <div className="review-overlay-actions">
+              <button className="primary" onClick={confirmReview}>
+                Aprovar e continuar
+              </button>
+              {review.kind === "corte-seco" && (
+                <button className="review-secondary" onClick={skipDryCut}>
+                  Não cortar os silêncios
+                </button>
+              )}
+              <button
+                className="review-secondary"
+                onClick={() => setReview(null)}
+              >
+                Voltar
+              </button>
+            </div>
+          </div>
+        )}
       </main>
       {notice && (
         <div className="notice" role="status">

@@ -95,6 +95,27 @@ export interface Episode {
   hashtags?: string;
   /** Beat cuja imagem é a capa do episódio (Publicação, Fase 1). */
   coverBeatId?: string;
+  /**
+   * Estrutura v2 — as decisões de ritmo do episódio, guardadas para o
+   * card mostrar o que está selecionado:
+   * - speed: a velocidade escolhida (undefined = ainda não escolhida).
+   * - volumeLevel: o nível de volume (undefined = ainda não escolhido).
+   * - dryCut: o corte seco — aplicado (com quanto tempo saiu) ou
+   *   ignorado (o usuário optou por não cortar os silêncios).
+   * - transitionMode: como as cenas emendam — corte seco ou com
+   *   transição (o tipo fica em transitionType; só "fade" existe nesta
+   *   fase, os outros vêm na Fase 2).
+   */
+  speed?: number;
+  volumeLevel?: "baixo" | "normal" | "alto";
+  dryCut?: {
+    applied: boolean;
+    removedSeconds: number;
+    silenceCount: number;
+    at: string;
+  } | null;
+  transitionMode?: "corte-seco" | "com-transicao";
+  transitionType?: string;
 }
 
 export interface CutRecord {
@@ -277,13 +298,33 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
     return track;
   };
   const cursor = new Map<TrackType, number>();
-  for (const scene of episode.scenes) {
-    for (const beat of scene.beats) {
+  // Estrutura v2 — transição entre cenas: com o modo "com-transicao", a
+  // última cena de cada cena (menos a última) ganha fade de saída e a
+  // primeira da cena seguinte ganha fade de entrada (0,3 s). O fade
+  // funciona na exportação (o canvas desenha com o envelope) e no áudio
+  // da prévia (o volume segue o envelope); na prévia nativa de vídeo o
+  // quadro não desvanece — só o som. O padrão é corte seco (sem fade).
+  const withTransition = episode.transitionMode === "com-transicao";
+  for (let si = 0; si < episode.scenes.length; si++) {
+    const scene = episode.scenes[si];
+    for (let bi = 0; bi < scene.beats.length; bi++) {
+      const beat = scene.beats[bi];
       const type = beat.clip.type;
       const track = trackFor(type, trackName(type));
       const gap = beat.gapBefore ?? 0;
       const start = (cursor.get(type) ?? 0) + gap;
       const clip: Clip = { ...beat.clip, start };
+      if (
+        withTransition &&
+        (type === "video" || type === "audio")
+      ) {
+        const isLastOfScene = bi === scene.beats.length - 1;
+        const isFirstOfScene = bi === 0;
+        if (isLastOfScene && si < episode.scenes.length - 1 && clip.fadeOut === undefined)
+          clip.fadeOut = 0.3;
+        if (isFirstOfScene && si > 0 && clip.fadeIn === undefined)
+          clip.fadeIn = 0.3;
+      }
       track.clips.push(clip);
       cursor.set(type, start + clip.duration);
       const caption = beat.caption ?? defaultCaptionFor(beat);

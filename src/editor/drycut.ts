@@ -1,0 +1,562 @@
+/**
+ * Corte seco — tirar os silêncios sem tocar na fala (estrutura v2).
+ *
+ * A regra de ouro (a lição dos Reels de Natal do Renato): nunca cortar
+ * fala. O corte seco só remove intervalos em que ninguém está falando,
+ * confirmados por DUAS fontes — a transcrição (quando existe: os
+ * speechStart/speechEnd dos beats, vindos do SRT) e a energia do áudio.
+ * Qualquer dúvida, não corta. E nada é aplicado em silêncio: o corte
+ * mostra a PROPOSTA antes de aplicar (decisão do Renato) — o usuário
+ * assiste ao vídeo cortado e aprova, ou opta por não cortar os silêncios.
+ *
+ * Como funciona:
+ * 1. A energia do áudio é medida por janelas (RMS a cada 50 ms) — no
+ *    navegador, decodificando o áudio do vídeo (decodeAudioData).
+ * 2. Intervalos de energia baixa e longa viram candidatos a corte, com
+ *    margem de segurança ao redor da fala e checagem da cauda da palavra
+ *    (se a energia volta a subir logo depois do fim do intervalo, a
+ *    palavra continua — o corte encolhe ou é cancelado).
+ * 3. Aplicar o corte divide o beat nos limites do silêncio e remove só o
+ *    trecho de silêncio — que vai para o registro de cortes e pode voltar
+ *    com Restaurar (regra 4 da história).
+ *
+ * Tudo aqui é função pura (sem DOM), exceto `analyzeVideoAudio`, que
+ * decodifica o áudio no navegador. Dá para testar com `node --test`.
+ */
+import { newId, type Beat, type Story } from "./story";
+
+export interface DryCutOptions {
+  /** Duração mínima de um silêncio para valer a pena cortar (s). */
+  minSilence: number;
+  /** Folga ao redor da fala, de cada lado do corte (s). */
+  margin: number;
+  /** Fração da energia de referência abaixo da qual é silêncio (0–1). */
+  silenceThreshold: number;
+  /** Janela da checagem da cauda da palavra, depois do fim do corte (s). */
+  tailWindow: number;
+}
+
+export const DEFAULT_DRY_CUT_OPTIONS: DryCutOptions = {
+  minSilence: 0.8,
+  margin: 0.5,
+  silenceThreshold: 0.12,
+  tailWindow: 0.3,
+};
+
+/** Um silêncio proposto para corte, em tempo de origem do clipe (s). */
+export interface SilenceCut {
+  start: number;
+  end: number;
+}
+
+export interface DryCutProposal {
+  beatId: string;
+  cuts: SilenceCut[];
+  originalDuration: number;
+  newDuration: number;
+  removedSeconds: number;
+  silenceCount: number;
+}
+
+export interface SpeechSpan {
+  start: number;
+  end: number;
+}
+
+/** RMS do áudio por janela — a energia que decide o que é silêncio. */
+export function computeEnergyEnvelope(
+  samples: Float32Array,
+  sampleRate: number,
+  windowSeconds = 0.05,
+): number[] {
+  const perWindow = Math.max(1, Math.floor(sampleRate * windowSeconds));
+  const out: number[] = [];
+  for (let i = 0; i < samples.length; i += perWindow) {
+    let sum = 0;
+    const end = Math.min(samples.length, i + perWindow);
+    for (let j = i; j < end; j++) sum += samples[j] * samples[j];
+    out.push(Math.sqrt(sum / Math.max(1, end - i)));
+  }
+  return out;
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor(p * sorted.length));
+  return sorted[idx];
+}
+
+/**
+ * Encontra os intervalos de silêncio que podem ser cortados.
+ * `energy` é o envelope (RMS por janela); `speechSpans` são os trechos
+ * com fala confirmada pela transcrição (nunca se corta dentro deles,
+ * nem na margem ao redor). A checagem da cauda impede cortar o fim de
+ * uma palavra que continua depois do que a energia marcou como silêncio.
+ */
+export function findSilenceIntervals(
+  energy: number[],
+  windowSeconds: number,
+  duration: number,
+  speechSpans: SpeechSpan[],
+  opts: DryCutOptions = DEFAULT_DRY_CUT_OPTIONS,
+): SilenceCut[] {
+  if (!energy.length || duration <= 0) return [];
+  const sorted = [...energy].sort((a, b) => a - b);
+  const reference = percentile(sorted, 0.9);
+  // Sem áudio utilizável (tudo zerado ou quase): não dá para distinguir
+  // fala de silêncio — não corta nada.
+  if (reference <= 1e-4) return [];
+  const threshold = opts.silenceThreshold * reference;
+  const isSilent = (i: number) =>
+    i >= 0 && i < energy.length && energy[i] < threshold;
+
+  // Trechos protegidos: a fala confirmada + a margem ao redor dela.
+  const protectedSpans = speechSpans.map((s) => ({
+    start: Math.max(0, s.start - opts.margin),
+    end: Math.min(duration, s.end + opts.margin),
+  }));
+  const insideProtected = (t: number) =>
+    protectedSpans.some((s) => t >= s.start && t < s.end);
+
+  const cuts: SilenceCut[] = [];
+  let i = 0;
+  while (i < energy.length) {
+    if (!isSilent(i)) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < energy.length && isSilent(j)) j++;
+    const runStart = i * windowSeconds;
+    const runEnd = Math.min(duration, j * windowSeconds);
+    i = j;
+    if (runEnd - runStart < opts.minSilence) continue;
+    // Margem de segurança ao redor da fala.
+    let start = runStart + opts.margin;
+    let end = runEnd - opts.margin;
+    if (end - start < 0.25) continue;
+    // A cauda da palavra: se a energia volta a subir logo depois do fim
+    // do corte, a última palavra continua — encolhe o corte para não
+    // comer o fim dela. O mesmo vale para o começo do corte.
+    const tailWindows = Math.max(1, Math.round(opts.tailWindow / windowSeconds));
+    for (let k = 0; k < tailWindows; k++) {
+      const after = Math.floor(end / windowSeconds) + k;
+      if (after < energy.length && energy[after] >= threshold) {
+        end = Math.max(start, after * windowSeconds - 0.05);
+        break;
+      }
+    }
+    for (let k = 0; k < tailWindows; k++) {
+      const before = Math.ceil(start / windowSeconds) - 1 - k;
+      if (before >= 0 && energy[before] >= threshold) {
+        start = Math.min(end, (before + 1) * windowSeconds + 0.05);
+        break;
+      }
+    }
+    if (end - start < 0.25) continue;
+    // Nunca corta dentro de um trecho com fala confirmada: divide o
+    // intervalo ao redor dele (ou descarta, se não sobrar nada).
+    let segments: SilenceCut[] = [{ start, end }];
+    for (const span of protectedSpans) {
+      const next: SilenceCut[] = [];
+      for (const seg of segments) {
+        if (seg.end <= span.start || seg.start >= span.end) {
+          next.push(seg);
+          continue;
+        }
+        if (seg.start < span.start)
+          next.push({ start: seg.start, end: span.start });
+        if (seg.end > span.end) next.push({ start: span.end, end: seg.end });
+      }
+      segments = next;
+    }
+    for (const seg of segments)
+      if (seg.end - seg.start >= 0.25) cuts.push(seg);
+  }
+  // Sanidade: se o corte tiraria mais de 90% do vídeo, a detecção está
+  // errada (o áudio inteiro foi lido como silêncio) — não corta nada.
+  const removed = cuts.reduce((n, c) => n + (c.end - c.start), 0);
+  if (removed > 0.9 * duration) return [];
+  return cuts.sort((a, b) => a.start - b.start);
+}
+
+/** Os trechos com fala confirmada de um beat (SRT/transcrição). */
+export function speechSpansFromBeat(beat: Beat): SpeechSpan[] {
+  const spans: SpeechSpan[] = [];
+  if (
+    beat.speechStart !== undefined &&
+    beat.speechEnd !== undefined &&
+    beat.speechEnd > beat.speechStart
+  )
+    spans.push({ start: beat.speechStart, end: beat.speechEnd });
+  const caption = beat.caption;
+  if (caption && caption.duration !== undefined) {
+    const start = caption.startOffset ?? 0;
+    spans.push({ start, end: start + caption.duration });
+  }
+  return spans;
+}
+
+/**
+ * A proposta do corte seco para um beat: quantos silêncios, quanto tempo
+ * sai, quanto tempo fica. Não aplica nada — só propõe.
+ */
+export function proposeDryCut(
+  beatId: string,
+  beatDuration: number,
+  energy: number[],
+  windowSeconds: number,
+  speechSpans: SpeechSpan[],
+  opts: DryCutOptions = DEFAULT_DRY_CUT_OPTIONS,
+): DryCutProposal {
+  const cuts = findSilenceIntervals(
+    energy,
+    windowSeconds,
+    beatDuration,
+    speechSpans,
+    opts,
+  );
+  const removedSeconds = cuts.reduce((n, c) => n + (c.end - c.start), 0);
+  return {
+    beatId,
+    cuts,
+    originalDuration: beatDuration,
+    newDuration: Math.max(0, beatDuration - removedSeconds),
+    removedSeconds,
+    silenceCount: cuts.length,
+  };
+}
+
+/** Decodifica o áudio do vídeo e devolve o envelope de energia. */
+export async function analyzeVideoAudio(
+  blob: Blob,
+  windowSeconds = 0.05,
+): Promise<{
+  energy: number[];
+  windowSeconds: number;
+  duration: number;
+}> {
+  if (typeof AudioContext === "undefined")
+    throw new Error(
+      "Não foi possível analisar o áudio neste navegador — siga sem o corte seco.",
+    );
+  const context = new AudioContext();
+  try {
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+    if (!buffer.numberOfChannels || buffer.duration <= 0)
+      throw new Error(
+        "Este vídeo não tem faixa de áudio para analisar — siga sem o corte seco.",
+      );
+    const data = buffer.getChannelData(0);
+    return {
+      energy: computeEnergyEnvelope(data, buffer.sampleRate, windowSeconds),
+      windowSeconds,
+      duration: buffer.duration,
+    };
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("siga sem o corte seco"))
+      throw e;
+    throw new Error(
+      "Não foi possível analisar o áudio deste vídeo — siga sem o corte seco.",
+    );
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+// ---- aplicar a proposta (só depois da aprovação do usuário) ----
+
+function findBeatIn(
+  story: Story,
+  beatId: string,
+): { episodeId: string; sceneId: string; index: number; beat: Beat } | null {
+  for (const episode of story.episodes)
+    for (const scene of episode.scenes) {
+      const index = scene.beats.findIndex((b) => b.id === beatId);
+      if (index >= 0)
+        return { episodeId: episode.id, sceneId: scene.id, index, beat: scene.beats[index] };
+    }
+  return null;
+}
+
+function replaceBeatIn(story: Story, beat: Beat): Story {
+  return {
+    ...story,
+    episodes: story.episodes.map((e) => ({
+      ...e,
+      scenes: e.scenes.map((s) =>
+        s.id === beat.sceneId
+          ? { ...s, beats: s.beats.map((b) => (b.id === beat.id ? beat : b)) }
+          : s,
+      ),
+    })),
+  };
+}
+
+function removeBeatFromScene(story: Story, beatId: string): Story {
+  return {
+    ...story,
+    episodes: story.episodes.map((e) => ({
+      ...e,
+      scenes: e.scenes.map((s) => ({
+        ...s,
+        beats: s.beats.filter((b) => b.id !== beatId),
+      })),
+    })),
+  };
+}
+
+/**
+ * Divide o beat em dois, no tempo da timeline (`at`, segundos dentro do
+ * beat). Igual ao splitBeat da história, mas a fala vai para o lado que
+ * a contém: se a fala está depois do corte, o segundo beat fica com o
+ * texto, a legenda e os tempos de fala (deslocados); se está antes, fica
+ * tudo no primeiro. Um corte seco só divide em silêncio, então a fala
+ * nunca é partida ao meio.
+ */
+function splitBeatKeepingSpeech(
+  story: Story,
+  beatId: string,
+  at: number,
+): { story: Story; secondId: string } {
+  const found = findBeatIn(story, beatId);
+  if (!found) return { story, secondId: "" };
+  const { beat } = found;
+  const duration = beat.clip.duration;
+  const speed = beat.clip.speed ?? 1;
+  const sourceIn = beat.clip.sourceIn ?? 0;
+  const firstClip = {
+    ...beat.clip,
+    duration: at,
+    sourceOut:
+      beat.clip.sourceOut !== undefined ? sourceIn + at * speed : undefined,
+  };
+  const secondClip = {
+    ...beat.clip,
+    id: newId(),
+    duration: duration - at,
+    sourceIn: sourceIn + at * speed,
+  };
+  const speechAfter =
+    beat.speechStart !== undefined && beat.speechStart >= at - 0.001;
+  const first: Beat = { ...beat, clip: firstClip };
+  if (first.caption && first.caption.startOffset !== undefined) {
+    const captionEnd =
+      (first.caption.startOffset ?? 0) + (first.caption.duration ?? duration);
+    if (captionEnd > at)
+      first.caption = {
+        ...first.caption,
+        duration: Math.max(0.5, at - (first.caption.startOffset ?? 0)),
+      };
+  }
+  if (first.speechEnd !== undefined && first.speechEnd > at)
+    first.speechEnd = at;
+  const second: Beat = {
+    ...JSON.parse(JSON.stringify(beat)) as Beat,
+    id: newId(),
+    text: speechAfter ? beat.text : "",
+    required: false,
+    hook: false,
+    clip: secondClip,
+    gapBefore: 0,
+    speechStart:
+      speechAfter && beat.speechStart !== undefined
+        ? beat.speechStart - at
+        : undefined,
+    speechEnd:
+      speechAfter && beat.speechEnd !== undefined
+        ? beat.speechEnd - at
+        : undefined,
+    caption: null,
+  };
+  if (speechAfter && beat.caption) {
+    const startOffset = (beat.caption.startOffset ?? 0) - at;
+    second.caption = {
+      ...beat.caption,
+      startOffset: Math.max(0, startOffset),
+      duration: beat.caption.duration,
+    };
+  }
+  if (!speechAfter) {
+    second.text = "";
+    second.speechStart = undefined;
+    second.speechEnd = undefined;
+  }
+  let next = replaceBeatIn(story, first);
+  next = {
+    ...next,
+    episodes: next.episodes.map((e) => ({
+      ...e,
+      scenes: e.scenes.map((s) => {
+        if (s.id !== found.sceneId) return s;
+        const beats = [...s.beats];
+        beats.splice(found.index + 1, 0, second);
+        return { ...s, beats };
+      }),
+    })),
+  };
+  return { story: next, secondId: second.id };
+}
+
+/**
+ * Aplica a proposta aprovada: tira os silêncios do beat. Cada silêncio
+ * vira um beat removido, registrado no registro de cortes (reversível
+ * com Restaurar). Silêncio no começo ou no fim só apara o clipe.
+ * Devolve a história nova, o que foi aplicado, o que foi pulado (com o
+ * motivo) e os ids do registro de cortes, para desfazer.
+ */
+export function applyDryCut(
+  story: Story,
+  proposal: DryCutProposal,
+): {
+  story: Story;
+  applied: SilenceCut[];
+  skipped: { cut: SilenceCut; reason: string }[];
+  cutRecordIds: string[];
+} {
+  const found = findBeatIn(story, proposal.beatId);
+  if (!found)
+    return { story, applied: [], skipped: [], cutRecordIds: [] };
+  const clip = found.beat.clip;
+  const speed = clip.speed ?? 1;
+  const sourceIn = clip.sourceIn ?? 0;
+  const duration = clip.duration;
+  const applied: SilenceCut[] = [];
+  const skipped: { cut: SilenceCut; reason: string }[] = [];
+  const cutRecordIds: string[] = [];
+  let next = story;
+  // Do fim para o começo: os tempos dos cortes anteriores não se movem.
+  const ordered = [...proposal.cuts].sort((a, b) => b.start - a.start);
+  for (const cut of ordered) {
+    const a = (cut.start - sourceIn) / speed;
+    const b = (cut.end - sourceIn) / speed;
+    const current = findBeatIn(next, proposal.beatId);
+    if (!current) {
+      skipped.push({ cut, reason: "O beat não existe mais." });
+      continue;
+    }
+    const currentDuration = current.beat.clip.duration;
+    // Silêncio no começo: apara o início do clipe.
+    if (a <= 0.2) {
+      if (b >= currentDuration - 0.2) {
+        skipped.push({
+          cut,
+          reason: "O silêncio cobre quase o beat inteiro — não cortado.",
+        });
+        continue;
+      }
+      const trimmed: Beat = {
+        ...current.beat,
+        clip: {
+          ...current.beat.clip,
+          sourceIn: sourceIn + b * speed,
+          duration: currentDuration - b,
+          sourceOut:
+            current.beat.clip.sourceOut !== undefined
+              ? sourceIn + currentDuration * speed
+              : undefined,
+        },
+        speechStart:
+          current.beat.speechStart !== undefined
+            ? Math.max(0, current.beat.speechStart - b)
+            : undefined,
+        speechEnd:
+          current.beat.speechEnd !== undefined
+            ? Math.max(0, current.beat.speechEnd - b)
+            : undefined,
+        caption: current.beat.caption
+          ? {
+              ...current.beat.caption,
+              startOffset: Math.max(
+                0,
+                (current.beat.caption.startOffset ?? 0) - b,
+              ),
+            }
+          : null,
+      };
+      next = replaceBeatIn(next, trimmed);
+      applied.push(cut);
+      continue;
+    }
+    // Silêncio no fim: apara o fim do clipe.
+    if (b >= currentDuration - 0.2) {
+      const trimmed: Beat = {
+        ...current.beat,
+        clip: {
+          ...current.beat.clip,
+          duration: a,
+          sourceOut: sourceIn + a * speed,
+        },
+        speechEnd:
+          current.beat.speechEnd !== undefined
+            ? Math.min(current.beat.speechEnd, a)
+            : undefined,
+        caption:
+          current.beat.caption &&
+          (current.beat.caption.startOffset ?? 0) +
+            (current.beat.caption.duration ?? currentDuration) >
+            a
+            ? {
+                ...current.beat.caption,
+                duration: Math.max(
+                  0.5,
+                  a - (current.beat.caption.startOffset ?? 0),
+                ),
+              }
+            : current.beat.caption,
+      };
+      next = replaceBeatIn(next, trimmed);
+      applied.push(cut);
+      continue;
+    }
+    // Silêncio no meio: divide nos dois limites e remove o trecho.
+    if (b - a < 0.25) {
+      skipped.push({ cut, reason: "Silêncio curto demais para cortar." });
+      continue;
+    }
+    // Primeiro divide no fim do silêncio, depois no começo — sempre
+    // sobre a história resultante da divisão anterior.
+    const firstSplit = splitBeatKeepingSpeech(next, proposal.beatId, b);
+    if (!firstSplit.secondId) {
+      skipped.push({ cut, reason: "Não foi possível dividir o beat." });
+      continue;
+    }
+    const secondSplit = splitBeatKeepingSpeech(
+      firstSplit.story,
+      proposal.beatId,
+      a,
+    );
+    if (!secondSplit.secondId) {
+      skipped.push({ cut, reason: "Não foi possível dividir o beat." });
+      continue;
+    }
+    const silenceId = secondSplit.secondId;
+    const silenceBeat = findBeatIn(secondSplit.story, silenceId)?.beat;
+    if (!silenceBeat) {
+      skipped.push({ cut, reason: "O trecho de silêncio não foi encontrado." });
+      continue;
+    }
+    // Registra o corte (regra 4) e remove o beat de silêncio.
+    const record = {
+      id: newId(),
+      beatId: silenceBeat.id,
+      sceneId: silenceBeat.sceneId,
+      text: silenceBeat.text,
+      wasRequired: false,
+      wasHook: false,
+      index: findBeatIn(secondSplit.story, silenceId)?.index ?? 0,
+      beat: JSON.parse(JSON.stringify(silenceBeat)) as Beat,
+      reason: `Corte seco: ${(cut.end - cut.start).toFixed(1).replace(".", ",")} s de silêncio`,
+      at: new Date().toISOString(),
+      restored: false,
+    };
+    next = {
+      ...secondSplit.story,
+      cutLog: [...secondSplit.story.cutLog, record],
+    };
+    next = removeBeatFromScene(next, silenceId);
+    cutRecordIds.push(record.id);
+    applied.push(cut);
+  }
+  return { story: next, applied, skipped, cutRecordIds };
+}

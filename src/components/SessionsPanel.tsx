@@ -1,20 +1,20 @@
 /**
- * Painéis das sessões (Fase 1): uma decisão por tela.
+ * Painéis das sessões (estrutura v2): uma decisão por tela, o mínimo
+ * possível no card — o resto acontece por trás.
  *
- * Legendas — revisão do texto que aparece na tela, um trecho por vez.
- * O vídeo já está pronto: não se escreve fala, só se ajusta a legenda.
- * Cortes — um cartão por beat inteiro, reordenar dentro da cena e entre
- * cenas, registro de cortes sempre visível, com motivo e Restaurar.
- * Transições / Áudio — painéis "automático": mostram o padrão aplicado
- * e o que a sessão vai decidir na Fase 2 (sem botão morto).
- * Publicação — check da história com "Ir para o beat", capa por beat,
- * preset com dimensões e formato real, legenda + hashtags, exportar.
+ * Corte seco — a proposta (antes → depois, quantos silêncios saíram),
+ * "Ver o vídeo" para assistir ao corte e aprovar, ou não cortar.
+ * Velocidade — presets de um toque, com a duração nova; as legendas
+ * acompanham sozinhas. Volume — um controle só (Baixo · Normal · Alto);
+ * a música baixa sozinha durante a fala. Cortes — um cartão por beat
+ * inteiro, a chave com transição / corte seco, registro de cortes com
+ * Restaurar. Legendas — revisão do texto que aparece na tela, um trecho
+ * por vez (o vídeo já está pronto: não se escreve fala). Publicação —
+ * check da história com "Ir para o beat", capa por beat, preset com
+ * dimensões e formato real, legenda + hashtags, exportar.
  */
 import { useState } from "react";
-import {
-  SESSION_META,
-  type SessionId,
-} from "../editor/sessions";
+import { type SessionId } from "../editor/sessions";
 import {
   activeEpisode,
   allBeats,
@@ -26,6 +26,16 @@ import {
   type Scene,
   type Story,
 } from "../editor/story";
+import {
+  DEFAULT_DRY_CUT_OPTIONS,
+  type DryCutOptions,
+  type DryCutProposal,
+} from "../editor/drycut";
+import {
+  SPEED_PRESETS,
+  VOLUME_LEVELS,
+  type VolumeLevel,
+} from "../editor/ritmo";
 import { presetById, presetsFor } from "../editor/exportPresets";
 import type { ProjectSettings } from "../editor/types";
 
@@ -35,20 +45,30 @@ export interface ExportSummary {
   presetLabel: string;
 }
 
+/** Estado do corte seco no card (o App é o dono; o painel só mostra). */
+export interface DryCutPanelState {
+  status: "idle" | "working" | "proposed" | "applied" | "skipped" | "error";
+  proposal?: DryCutProposal;
+  error?: string;
+  options: DryCutOptions;
+}
+
+export type TransitionMode = "corte-seco" | "com-transicao";
+
 interface SessionsPanelProps {
   story: Story;
   session: SessionId;
   onUpdateBeat: (beatId: string, patch: Partial<Beat>) => void;
   onUpdateScene: (sceneId: string, patch: Partial<Scene>) => void;
   onUpdateEpisode: (patch: Partial<Episode>) => void;
-  onMoveBeat: (beatId: string, direction: -1 | 1) => void;
-  onMoveBeatToScene: (beatId: string, direction: -1 | 1) => void;
   onCutBeat: (
     beatId: string,
     opts?: { confirmRequired?: boolean; confirmHook?: boolean; reason?: string },
   ) => void;
   onRestoreCut: (cutId: string) => void;
   onSelectBeat: (beatId: string) => void;
+  /** Abrir a revisão em tela cheia no beat escolhido. */
+  onPreviewBeat: (beatId: string) => void;
   onGoToBeat: (beatId: string) => void;
   onOpenExport: () => void;
   presetId: string;
@@ -72,6 +92,30 @@ interface SessionsPanelProps {
    */
   exportConfirm: boolean;
   onExportConfirmChange: (v: boolean) => void;
+  // ---- estrutura v2 ----
+  /** O corte seco (proposta, análise, erro) — null quando não há vídeo. */
+  dryCut: DryCutPanelState | null;
+  /** Optar por não cortar os silêncios e seguir para Velocidade. */
+  onDryCutSkip: () => void;
+  /** Abrir a revisão em tela cheia do vídeo com o corte aplicado. */
+  onDryCutReview: () => void;
+  /** Desfazer o corte seco aplicado (restaura os silêncios). */
+  onDryCutUndoAll: () => void;
+  /** Recalcular a proposta (depois de mudar o "Avançado"). */
+  onDryCutAdvanced: (opts: DryCutOptions) => void;
+  /** A velocidade escolhida (undefined = ainda não escolhida). */
+  speed: number | undefined;
+  onSpeedChange: (speed: number) => void;
+  /** Duração do episódio com a velocidade dada (para a linha do card). */
+  durationForSpeed: (speed: number) => number;
+  /** O nível de volume escolhido (undefined = ainda não escolhido). */
+  volumeLevel: VolumeLevel | undefined;
+  onVolumeChange: (level: VolumeLevel) => void;
+  /** Como as cenas emendam no passo Cortes. */
+  transitionMode: TransitionMode;
+  onTransitionModeChange: (mode: TransitionMode) => void;
+  /** Abrir a revisão em tela cheia do vídeo (qualquer passo). */
+  onReviewVideo: () => void;
 }
 
 const KIND_LABELS: Record<BeatKind, string> = {
@@ -83,11 +127,14 @@ const KIND_LABELS: Record<BeatKind, string> = {
   texto: "Texto",
 };
 
+const fmt = (n: number) => `${n.toFixed(1).replace(".", ",")} s`;
+
 export default function SessionsPanel(props: SessionsPanelProps) {
   const { story, session } = props;
   const episode = activeEpisode(story);
   const [pendingConfirm, setPendingConfirm] = useState<string | null>(null);
   const [cutReason, setCutReason] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const cutBeat = (beat: Beat) => {
     if ((beat.required || beat.hook) && pendingConfirm !== beat.id) {
@@ -106,43 +153,200 @@ export default function SessionsPanel(props: SessionsPanelProps) {
 
   return (
     <section className="sessions-panel" aria-label="Sessão">
-      {session === "legendas" && (
+      {session === "corte-seco" && (
         <div className="session-body">
-          <p className="panel-tip">
-            O vídeo já está pronto — aqui você só revisa o texto que
-            aparece na tela, um trecho por vez. A legenda nasce do que já
-            foi dito no vídeo; edite o texto e a prévia mostra na hora.
-          </p>
-          <div className="caption-review">
-            {allBeats(story).map((beat) => {
-              const start = beatStartTime(story, beat.id) ?? beat.clip.start;
-              const text = beat.caption?.text ?? beat.text;
-              return (
-                <div className="caption-row" key={beat.id}>
-                  <span className="caption-row-time">
-                    {start.toFixed(1)} s · {KIND_LABELS[beat.kind]}
-                  </span>
+          {!props.dryCut && (
+            <p className="panel-tip">
+              Importe um vídeo para o corte seco procurar os silêncios.
+            </p>
+          )}
+          {props.dryCut?.status === "working" && (
+            <>
+              <p className="working-pill" role="status">
+                <span className="working-dot" aria-hidden="true" />
+                Trabalhando…
+              </p>
+              <p className="panel-tip">
+                Analisando o áudio e procurando os silêncios — sem mostrar
+                nada além disso.
+              </p>
+            </>
+          )}
+          {props.dryCut?.status === "error" && (
+            <>
+              <p className="panel-tip">
+                {props.dryCut.error ??
+                  "Não foi possível analisar o áudio — siga sem o corte seco."}
+              </p>
+              <button className="primary" onClick={props.onDryCutSkip}>
+                Não cortar os silêncios
+              </button>
+            </>
+          )}
+          {props.dryCut?.status === "proposed" && props.dryCut.proposal && (
+            <>
+              <p className="drycut-result">
+                {fmt(props.dryCut.proposal.originalDuration)} →{" "}
+                {fmt(props.dryCut.proposal.newDuration)} ·{" "}
+                {props.dryCut.proposal.silenceCount}{" "}
+                {props.dryCut.proposal.silenceCount === 1
+                  ? "silêncio removido"
+                  : "silêncios removidos"}
+              </p>
+              <p className="panel-tip">Nenhuma fala tocada.</p>
+              <button className="primary" onClick={props.onDryCutReview}>
+                Ver o vídeo
+              </button>
+              <button onClick={props.onDryCutSkip}>
+                Não cortar os silêncios
+              </button>
+              <details
+                className="advanced-details"
+                open={advancedOpen}
+                onToggle={(e) =>
+                  setAdvancedOpen(
+                    (e.target as HTMLDetailsElement).open,
+                  )
+                }
+              >
+                <summary>Avançado</summary>
+                <label>
+                  Silêncio mínimo para cortar (s)
                   <input
-                    aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
-                    value={text}
-                    onFocus={props.onBegin}
-                    onBlur={props.onEnd}
+                    aria-label="Silêncio mínimo para cortar em segundos"
+                    type="number"
+                    min={0.3}
+                    max={3}
+                    step={0.1}
+                    value={props.dryCut.options.minSilence}
                     onChange={(e) =>
-                      props.onUpdateBeat(beat.id, {
-                        text: e.target.value,
-                        caption: e.target.value.trim()
-                          ? { text: e.target.value, styleId: "reel" }
-                          : null,
+                      props.onDryCutAdvanced({
+                        ...props.dryCut!.options,
+                        minSilence: Number(e.target.value) || 0.8,
                       })
                     }
                   />
-                </div>
-              );
-            })}
+                </label>
+                <label>
+                  Margem ao redor da fala (s)
+                  <input
+                    aria-label="Margem de segurança ao redor da fala em segundos"
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={props.dryCut.options.margin}
+                    onChange={(e) =>
+                      props.onDryCutAdvanced({
+                        ...props.dryCut!.options,
+                        margin: Number(e.target.value) || 0.5,
+                      })
+                    }
+                  />
+                </label>
+                <button
+                  onClick={() =>
+                    props.onDryCutAdvanced(DEFAULT_DRY_CUT_OPTIONS)
+                  }
+                >
+                  Voltar ao padrão
+                </button>
+              </details>
+            </>
+          )}
+          {props.dryCut?.status === "applied" && props.dryCut.proposal && (
+            <>
+              <p className="drycut-result">
+                ✓ Corte aplicado:{" "}
+                {fmt(props.dryCut.proposal.originalDuration)} →{" "}
+                {fmt(props.dryCut.proposal.newDuration)}
+              </p>
+              <p className="panel-tip">
+                {props.dryCut.proposal.silenceCount}{" "}
+                {props.dryCut.proposal.silenceCount === 1
+                  ? "silêncio removido"
+                  : "silêncios removidos"}
+                , nenhuma fala tocada.
+              </p>
+              <button onClick={props.onDryCutUndoAll}>
+                Desfazer o corte seco
+              </button>
+            </>
+          )}
+          {props.dryCut?.status === "skipped" && (
+            <>
+              <p className="panel-tip">
+                Você optou por não cortar os silêncios — o vídeo segue
+                inteiro.
+              </p>
+              <button onClick={props.onDryCutReview}>
+                Rever a proposta
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {session === "velocidade" && (
+        <div className="session-body">
+          <div className="speed-presets" role="group" aria-label="Velocidade">
+            {SPEED_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={props.speed === preset}
+                className={props.speed === preset ? "active" : ""}
+                onClick={() => props.onSpeedChange(preset)}
+              >
+                {String(preset).replace(".", ",")}×
+              </button>
+            ))}
           </div>
           <p className="panel-tip">
-            O SRT importado cai aqui, um texto por trecho.
+            {props.speed !== undefined
+              ? `${fmt(props.durationForSpeed(1))} → ${fmt(props.durationForSpeed(props.speed))}`
+              : "Escolha uma velocidade — 1× é o ritmo original."}
           </p>
+          <p className="panel-tip">As legendas acompanham sozinhas.</p>
+          {props.speed !== undefined && (
+            <button className="primary" onClick={props.onReviewVideo}>
+              Ver o vídeo
+            </button>
+          )}
+        </div>
+      )}
+
+      {session === "volume" && (
+        <div className="session-body">
+          <div className="volume-levels" role="group" aria-label="Volume">
+            {(Object.keys(VOLUME_LEVELS) as VolumeLevel[]).map((level) => (
+              <button
+                key={level}
+                type="button"
+                aria-pressed={props.volumeLevel === level}
+                className={props.volumeLevel === level ? "active" : ""}
+                onClick={() => props.onVolumeChange(level)}
+              >
+                {level === "baixo"
+                  ? "Baixo"
+                  : level === "normal"
+                    ? "Normal"
+                    : "Alto"}
+              </button>
+            ))}
+          </div>
+          <p className="panel-tip">
+            {props.volumeLevel === "alto"
+              ? "A voz fica mais alta que a música."
+              : props.volumeLevel === "baixo"
+                ? "A voz fica mais baixa — a música acompanha."
+                : "A voz fica clara por cima da música. A música baixa sozinha durante a fala."}
+          </p>
+          {props.volumeLevel !== undefined && (
+            <button className="primary" onClick={props.onReviewVideo}>
+              Ver o vídeo
+            </button>
+          )}
         </div>
       )}
 
@@ -150,10 +354,35 @@ export default function SessionsPanel(props: SessionsPanelProps) {
         <div className="session-body">
           <p className="panel-tip">
             Cada cartão é um beat inteiro — uma fala, uma reação, uma piada.
-            Cortar tira o beat inteiro, nunca metade da fala. Reordene com
-            as setas; tudo que é cortado fica no registro abaixo e pode
-            voltar com um clique.
+            Cortar tira o beat inteiro, nunca metade da fala. Tudo que é
+            cortado fica no registro abaixo e pode voltar com um clique.
           </p>
+          <div className="transition-toggle" role="group" aria-label="Transição entre cenas">
+            <button
+              type="button"
+              aria-pressed={props.transitionMode === "corte-seco"}
+              className={props.transitionMode === "corte-seco" ? "active" : ""}
+              onClick={() => props.onTransitionModeChange("corte-seco")}
+            >
+              Corte seco
+            </button>
+            <button
+              type="button"
+              aria-pressed={props.transitionMode === "com-transicao"}
+              className={props.transitionMode === "com-transicao" ? "active" : ""}
+              onClick={() => props.onTransitionModeChange("com-transicao")}
+            >
+              Com transição
+            </button>
+          </div>
+          <p className="panel-tip">
+            {props.transitionMode === "com-transicao"
+              ? "As cenas emendam com fade (dissolve) de 0,3 s."
+              : "As cenas emendam direto, sem transição."}
+          </p>
+          <button className="primary" onClick={props.onReviewVideo}>
+            Ver o vídeo
+          </button>
           {episode.scenes.map((scene, si) => (
             <fieldset key={scene.id} className="scene-block">
               <legend>
@@ -176,38 +405,8 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                     </small>
                   </div>
                   <div className="beat-actions">
-                    <button onClick={() => props.onSelectBeat(beat.id)}>
+                    <button onClick={() => props.onPreviewBeat(beat.id)}>
                       Ver na prévia
-                    </button>
-                    <button
-                      aria-label="Mover beat para cima"
-                      title="Mover beat para cima"
-                      onClick={() => props.onMoveBeat(beat.id, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      aria-label="Mover beat para baixo"
-                      title="Mover beat para baixo"
-                      onClick={() => props.onMoveBeat(beat.id, 1)}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      aria-label="Mover beat para a cena anterior"
-                      title="Mover beat para a cena anterior"
-                      disabled={si === 0}
-                      onClick={() => props.onMoveBeatToScene(beat.id, -1)}
-                    >
-                      ← cena
-                    </button>
-                    <button
-                      aria-label="Mover beat para a cena seguinte"
-                      title="Mover beat para a cena seguinte"
-                      disabled={si === episode.scenes.length - 1}
-                      onClick={() => props.onMoveBeatToScene(beat.id, 1)}
-                    >
-                      cena →
                     </button>
                     {pendingConfirm === beat.id ? (
                       <span className="cut-confirm">
@@ -301,19 +500,46 @@ export default function SessionsPanel(props: SessionsPanelProps) {
         </div>
       )}
 
-      {(session === "transicoes" || session === "audio") && (
+      {session === "legendas" && (
         <div className="session-body">
           <p className="panel-tip">
-            <strong>{SESSION_META[session].label} — automático</strong>
+            O vídeo já está pronto — aqui você só revisa o texto que
+            aparece na tela, um trecho por vez. A legenda nasce do que já
+            foi dito no vídeo; edite o texto e a prévia mostra na hora.
           </p>
-          <p>{SESSION_META[session].autoNote}</p>
+          <div className="caption-review">
+            {allBeats(story).map((beat) => {
+              const start = beatStartTime(story, beat.id) ?? beat.clip.start;
+              const text = beat.caption?.text ?? beat.text;
+              return (
+                <div className="caption-row" key={beat.id}>
+                  <span className="caption-row-time">
+                    {start.toFixed(1)} s · {KIND_LABELS[beat.kind]}
+                  </span>
+                  <input
+                    aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
+                    value={text}
+                    onFocus={props.onBegin}
+                    onBlur={props.onEnd}
+                    onChange={(e) =>
+                      props.onUpdateBeat(beat.id, {
+                        text: e.target.value,
+                        caption: e.target.value.trim()
+                          ? { text: e.target.value, styleId: "reel" }
+                          : null,
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
           <p className="panel-tip">
-            {session === "transicoes" &&
-              `Agora: ${episode.scenes.length} cena(s) ligadas por corte seco.`}
-            {session === "audio" &&
-              `Agora: ${allBeats(story).filter((b) => b.clip.type === "audio").length} clipe(s) de áudio, com o volume original.`}
+            O SRT importado cai aqui, um texto por trecho.
           </p>
-          <p className="panel-tip">{SESSION_META[session].autoFuture}</p>
+          <button className="primary" onClick={props.onReviewVideo}>
+            Ver o vídeo
+          </button>
         </div>
       )}
 

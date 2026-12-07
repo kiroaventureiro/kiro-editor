@@ -1,7 +1,7 @@
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
-import { Composition } from "../editor/engine";
+import { Composition, isMediaLoadError } from "../editor/engine";
 import { activeAt, clamp, projectDuration } from "../editor/operations";
 import { formatTimeInput, parseTimeInput } from "../editor/timeparse";
 interface Props {
@@ -10,8 +10,10 @@ interface Props {
   playing: boolean;
   onTime: (time: number) => void;
   onPlaying: (playing: boolean) => void;
-  focus: boolean;
-  onFocus: () => void;
+  /** Modo foco (tela cheia da prévia) — opcional; o assistente v2 não
+   * usa (a prévia mínima não tem o botão de foco no cabeçalho). */
+  focus?: boolean;
+  onFocus?: () => void;
   selectedClip?: Clip;
   onTransform: (patch: Partial<Clip>) => void;
   onBegin: () => void;
@@ -23,6 +25,21 @@ interface Props {
   fill: "conter" | "preencher";
   canFill: boolean;
   onToggleFill: () => void;
+  /**
+   * Estrutura v2 — prévia mínima: só o vídeo + os controles de
+   * reprodução (play, voltar, tempo), nada mais. A prévia é o vídeo —
+   * sem cabeçalho, sem botões de zona/enquadramento/qualidade, sem
+   * faixa de informação. Vale para a revisão em tela cheia e para os
+   * cards do assistente.
+   */
+  minimal?: boolean;
+  /**
+   * Correção 2026-12-07 (prévia que não carrega): quando a mídia não
+   * carrega, a prévia mostra o motivo e um caminho — nunca uma caixa
+   * preta morta. Este callback exclui o arquivo com problema e volta
+   * para a Importação, para importar de novo.
+   */
+  onRepairMedia?: (assetId: string) => void;
 }
 export default function Preview({
   project,
@@ -41,6 +58,8 @@ export default function Preview({
   fill,
   canFill,
   onToggleFill,
+  minimal = false,
+  onRepairMedia,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null),
     engine = useRef<Composition | undefined>(undefined),
@@ -60,6 +79,14 @@ export default function Preview({
   latest.current = { project, time, playing, onTime, onPlaying };
   const [status, setStatus] = useState(""),
     [ready, setReady] = useState(false),
+    // Falha de carregamento de mídia (com o arquivo e o motivo): a
+    // prévia mostra a recuperação, nunca uma caixa preta.
+    [loadError, setLoadError] = useState<{
+      assetId: string;
+      assetName: string;
+      kind: "missing" | "unreadable" | "timeout";
+    } | null>(null),
+    [retryNonce, setRetryNonce] = useState(0),
     // No celular a prévia nasce leve (360): o canvas menor custa menos
     // ao Safari e a prévia nativa (que é o caminho principal no iPhone)
     // nem usa o canvas — a qualidade só vale para trechos sem vídeo.
@@ -114,6 +141,7 @@ export default function Preview({
   useEffect(() => {
     let cancelled = false;
     setReady(false);
+    setLoadError(null);
     setStatus("Preparando prévia…");
     const next = new Composition(latest.current.project, canvas.current!);
     engine.current = next;
@@ -128,15 +156,25 @@ export default function Preview({
         }
       })
       .catch((e: Error) => {
-        if (!cancelled) {
-          // Entrada velha/corrompida: o erro já diz qual mídia falhou —
-          // orienta a reimportar em vez de só travar o play.
-          const hint = e.message.includes("Não foi possível ler")
-            ? " Exclua o vídeo na Importação e importe de novo."
-            : "";
-          setStatus(e.message + hint);
+        if (cancelled) return;
+        // Falha de mídia: guarda o arquivo e o motivo — a prévia mostra
+        // a recuperação (tentar de novo / excluir e importar de novo).
+        if (isMediaLoadError(e)) {
+          setLoadError({
+            assetId: e.assetId,
+            assetName: e.assetName,
+            kind: e.kind,
+          });
           latest.current.onPlaying(false);
+          return;
         }
+        // Entrada velha/corrompida: o erro já diz qual mídia falhou —
+        // orienta a reimportar em vez de só travar o play.
+        const hint = e.message.includes("Não foi possível ler")
+          ? " Exclua o vídeo na Importação e importe de novo."
+          : "";
+        setStatus(e.message + hint);
+        latest.current.onPlaying(false);
       });
     return () => {
       cancelled = true;
@@ -149,7 +187,7 @@ export default function Preview({
         setNativeActive(false);
       }
     };
-  }, [resourceKey]);
+  }, [resourceKey, retryNonce]);
   useEffect(() => {
     engine.current?.update(project);
     if (!ready || playing) return;
@@ -280,6 +318,10 @@ export default function Preview({
       onPlaying(true);
     }
   };
+  const retryLoad = () => {
+    setLoadError(null);
+    setRetryNonce((n) => n + 1);
+  };
   const movable = !!selectedClip && selectedClip.type !== "audio";
   const factor =
     quality / Math.min(project.settings.width, project.settings.height);
@@ -291,7 +333,8 @@ export default function Preview({
     .find((c) => c.type === "text" && activeAt(c, time));
   const captionText = captionClip?.text ?? "";
   return (
-    <section className="preview-wrap">
+    <section className={`preview-wrap${minimal ? " preview-minimal" : ""}`}>
+      {!minimal && (
       <div className="preview-heading">
         <span>
           MONTAGEM <i /> {project.settings.aspectRatio}
@@ -336,7 +379,35 @@ export default function Preview({
           </button>
         </div>
       </div>
+      )}
       <div className="preview-stage">
+        {loadError ? (
+          <div className="preview-error" role="alert">
+            <strong>Não foi possível carregar “{loadError.assetName}”.</strong>
+            <span>
+              {loadError.kind === "missing"
+                ? "O arquivo não está mais salvo neste navegador."
+                : loadError.kind === "unreadable"
+                  ? "O aparelho não conseguiu ler este arquivo — pode ser o codec ou o arquivo."
+                  : "O aparelho demorou demais para abrir este vídeo."}{" "}
+              O vídeo precisa carregar para você editar — tente de novo ou
+              exclua e importe o arquivo de novo.
+            </span>
+            <div className="preview-error-actions">
+              <button className="primary" onClick={retryLoad}>
+                Tentar de novo
+              </button>
+              {onRepairMedia && (
+                <button
+                  onClick={() => onRepairMedia(loadError.assetId)}
+                >
+                  Excluir e importar de novo
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
         <div
           className={`preview-native-wrap ${nativeActive ? "" : "preview-hidden"}`}
           style={{
@@ -353,7 +424,7 @@ export default function Preview({
               {captionText}
             </div>
           )}
-          {safeZone && (
+          {safeZone && !minimal && (
             <div className="safe-zone" aria-hidden="true">
               <span>Zona segura — aqui nada é coberto pelos botões do app</span>
             </div>
@@ -417,7 +488,7 @@ export default function Preview({
             }}
           />
           <span className="canvas-label">CANVAS · {project.settings.width}×{project.settings.height}</span>
-          {safeZone && (
+          {safeZone && !minimal && (
             <div className="safe-zone" aria-hidden="true">
               <span>Zona segura — aqui nada é coberto pelos botões do app</span>
             </div>
@@ -430,6 +501,8 @@ export default function Preview({
               <span>Importe um vídeo — ele já entra na montagem.</span>
             )}
           </div>
+        )}
+          </>
         )}
       </div>
       <div className="transport">

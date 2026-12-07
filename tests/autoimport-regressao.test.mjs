@@ -1,5 +1,5 @@
 // Regressão 2026-12-07 (auto-import): o vídeo importado tem que ENTRAR na
-// montagem como primeiro beat/clipe e o fluxo seguir para Legendas — sem
+// montagem como primeiro beat/clipe e o fluxo seguir para Corte seco — sem
 // nenhum toque extra, sem botão "usar este vídeo".
 //
 // Por que este teste existe: o teste anterior (tests/legendas-import.test.mjs)
@@ -7,7 +7,7 @@
 // celular do Renato o vídeo importava mas nunca entrava na montagem. Este
 // teste monta o App DE VERDADE (jsdom + IndexedDB em memória) e executa o
 // fluxo inteiro: landing -> Começar a editar vídeo -> importar .mov ->
-// clipe na montagem + passo Legendas. Ele roda no `npm test` (o e2e de
+// clipe na montagem + passo Corte seco. Ele roda no `npm test` (o e2e de
 // navegador, tests/browser.mjs, cobre o mesmo fluxo no Chromium).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -249,7 +249,7 @@ async function importVideo(scope, name) {
   );
 }
 
-test("importar vídeo entra na montagem e o fluxo vai para Legendas (projeto novo)", async () => {
+test("importar vídeo entra na montagem e o fluxo vai para Corte seco (projeto novo)", async () => {
   const { root, scope } = mount("root-regressao-1");
   await act(async () => {
     root.render(React.createElement(App));
@@ -263,19 +263,21 @@ test("importar vídeo entra na montagem e o fluxo vai para Legendas (projeto nov
   await importVideo(scope, "video-novo.mov");
   await waitFor(
     () =>
-      qa(scope, ".clip").length === 1 && /Legendas/.test(visibleStep(scope)),
-    "vídeo na montagem + passo Legendas",
+      qa(scope, ".clip").length === 1 && /Corte seco/.test(visibleStep(scope)),
+    "vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 1, "o vídeo aparece na biblioteca");
   assert.equal(qa(scope, ".clip").length, 1, "o vídeo entrou na montagem como clipe");
-  assert.match(visibleStep(scope), /Legendas/, "o fluxo seguiu sozinho para Legendas");
+  assert.match(visibleStep(scope), /Corte seco/, "o fluxo seguiu sozinho para Corte seco");
   assert.match(
     q(scope, ".notice span")?.textContent ?? "",
     /já na montagem/,
     "o aviso confirma que o vídeo entrou na montagem",
   );
-  // A prévia da montagem tem duração: o vídeo está editável, não é um card vazio.
-  assert.match(scope.textContent, /22,40 s|22\.40 s/, "a montagem tem 22,4 s de vídeo");
+  // A montagem tem duração: o vídeo está editável, não é um card vazio.
+  // (A duração aparece no clipe da timeline, "22.4 s"; a prévia, que
+  // mostrava "22,40 s", não monta mais neste passo — só na revisão.)
+  assert.match(scope.textContent, /22[,.]4 s/, "a montagem tem 22,4 s de vídeo");
 });
 
 test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async () => {
@@ -307,8 +309,8 @@ test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async
     () =>
       qa(scope, ".asset-card").length === 2 &&
       qa(scope, ".clip").length === 1 &&
-      /Legendas/.test(visibleStep(scope)),
-    "segundo vídeo na montagem + passo Legendas",
+      /Corte seco/.test(visibleStep(scope)),
+    "segundo vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 2, "dois vídeos na biblioteca");
   assert.equal(qa(scope, ".clip").length, 1, "só o vídeo do episódio ativo na montagem");
@@ -321,5 +323,5 @@ test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async
     cards.some((t) => t.includes("video-novo.mov") && !t.includes("em uso")),
     "o vídeo do episódio anterior não está na montagem atual",
   );
-  assert.match(visibleStep(scope), /Legendas/, "o fluxo seguiu sozinho para Legendas");
+  assert.match(visibleStep(scope), /Corte seco/, "o fluxo seguiu sozinho para Corte seco");
 });
