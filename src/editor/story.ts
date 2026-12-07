@@ -175,6 +175,51 @@ export function activeEpisode(story: Story): Episode {
   );
 }
 
+/**
+ * Regressão 2026-12-07 (auto-import): garante um destino para o vídeo
+ * importado — episódio ativo + última cena. Antes, o `add` do App
+ * desistia em silêncio (`if (!lastScene) return`) quando o episódio
+ * ativo não tinha cenas (ou nem existia episódio): o arquivo entrava
+ * na biblioteca, o aviso dizia "já na montagem", mas não havia beat
+ * nenhum e o usuário não conseguia editar — sem nenhum botão para
+ * incluir o vídeo depois. Agora o destino é criado quando falta, e o
+ * App verifica que o clipe pousou na montagem.
+ */
+export function ensureImportTarget(story: Story): {
+  story: Story;
+  episodeId: string;
+  sceneId: string;
+} {
+  let next = story;
+  if (!next.episodes.length) {
+    const fresh = createStoryProject();
+    next = {
+      ...next,
+      episodes: fresh.episodes,
+      activeEpisodeId: fresh.activeEpisodeId,
+    };
+  }
+  let episode = activeEpisode(next);
+  if (!episode) {
+    const fresh = createStoryProject();
+    next = {
+      ...next,
+      episodes: fresh.episodes,
+      activeEpisodeId: fresh.activeEpisodeId,
+    };
+    episode = activeEpisode(next);
+  }
+  let scene = episode.scenes[episode.scenes.length - 1];
+  if (!scene) {
+    const added = addScene(next, episode.id);
+    next = added.story;
+    scene = next.episodes
+      .find((e) => e.id === episode.id)!
+      .scenes.find((s) => s.id === added.sceneId)!;
+  }
+  return { story: next, episodeId: episode.id, sceneId: scene.id };
+}
+
 export function allBeats(story: Story, episode?: Episode): Beat[] {
   const ep = episode ?? activeEpisode(story);
   return ep.scenes.flatMap((s) => s.beats);
@@ -264,8 +309,18 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
   const tracks = [...byType.values()].sort(
     (a, b) => order.indexOf(a.type) - order.indexOf(b.type),
   );
-  // Sem beats, mantém as trilhas vazias do projeto (novo projeto vazio).
-  if (!tracks.length) return project.tracks;
+  // Sem beats, a montagem do episódio ativo é vazia.
+  // Regressão 2026-12-07: antes devolvia `project.tracks` como estavam —
+  // num episódio novo e vazio a montagem mostrava o clipe do episódio
+  // ANTERIOR, como se o vídeo antigo ainda estivesse sendo editado (e,
+  // depois de importar o vídeo novo, não dava para saber qual vídeo
+  // estava na montagem). Só um projeto sem clipe nenhum mantém as
+  // trilhas originais (projeto vazio novo).
+  if (!tracks.length) {
+    if (project.tracks.some((t) => t.clips.length > 0))
+      return project.tracks.map((t) => ({ ...t, clips: [] }));
+    return project.tracks;
+  }
   return tracks;
 }
 

@@ -61,7 +61,12 @@ test("passo Legendas: revisão de legenda por beat, sem card de fala", () => {
 });
 
 test("importação: o vídeo já entra na montagem e o fluxo segue para Legendas", () => {
-  assert.match(appSrc, /for \(const asset of imported\) add\(asset\);/);
+  // Regressão 2026-12-07: o add é verificado — se o vídeo não entrar na
+  // montagem, o aviso diz isso em vez de anunciar sucesso (o teste de
+  // regex anterior casava só a chamada e não via a falha silenciosa).
+  assert.match(appSrc, /for \(const asset of imported\) if \(!add\(asset\)\) notAdded\.push\(asset\);/);
+  assert.match(appSrc, /const landed = current\.current\.tracks\.some/);
+  assert.match(appSrc, /Não foi possível colocar na montagem/);
   assert.match(appSrc, /setStep\(1\);/);
   assert.ok(!appSrc.includes("onAddToTimeline"), "a seleção manual saiu do App");
   assert.ok(!librarySrc.includes("onAddToTimeline"), "a seleção manual saiu da Biblioteca");

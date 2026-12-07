@@ -61,6 +61,7 @@ import {
   checkStory,
   createEpisode,
   duplicateBeat,
+  ensureImportTarget,
   findBeat,
   findBeatByClip,
   migrateLegacyProject,
@@ -743,8 +744,16 @@ export default function App() {
    * Fase 1 — adicionar mídia cria um beat na última cena do episódio
    * ativo (a timeline é gerada a partir da história). Vídeo vira beat de
    * fala, imagem vira beat de reação, áudio vira beat de música.
+   * Regressão 2026-12-07 (auto-import): devolve se o vídeo ENTROU na
+   * montagem. Antes, sem cena no episódio ativo, o add desistia em
+   * silêncio (`if (!lastScene) return`) e o `importFiles` anunciava
+   * "já na montagem" sem nada na timeline — o usuário ficava sem
+   * conseguir editar e sem nenhum botão para incluir o vídeo. Agora o
+   * destino é garantido por `ensureImportTarget` e o clipe é conferido
+   * nas trilhas depois do edit: sem clipe na montagem, é falha — e quem
+   * importa vê a falha no aviso em vez de um sucesso mentiroso.
    */
-  const add = (asset: MediaAsset) => {
+  const add = (asset: MediaAsset): boolean => {
     const type = asset.type === "audio" ? "audio" : "video",
       id = crypto.randomUUID();
     const duration = asset.type === "image" ? 4 : asset.duration!;
@@ -760,23 +769,26 @@ export default function App() {
       volume: 1,
       speed: 1,
     };
-    const s = current.current.story ?? migrateLegacyProject(current.current);
-    const ep = activeEpisode(s);
-    const lastScene = ep.scenes[ep.scenes.length - 1];
-    if (!lastScene) return;
+    const base = current.current.story ?? migrateLegacyProject(current.current);
+    const { story: withTarget, sceneId } = ensureImportTarget(base);
     const kind =
       asset.type === "audio" ? "musica" : asset.type === "image" ? "reacao" : "fala";
-    const result = addBeat(s, lastScene.id, {
+    const result = addBeat(withTarget, sceneId, {
       kind,
       clip,
       text: asset.type === "audio" ? asset.name : "",
     });
-    if (!result.beatId) return;
+    if (!result.beatId) return false;
     edit((p) => applyStoryToProject(p, result.story));
+    const landed = current.current.tracks.some((t) =>
+      t.clips.some((c) => c.id === id),
+    );
+    if (!landed) return false;
     const start = beatStartTime(result.story, result.beatId) ?? 0;
     setSelected([id]);
     setSelectedBeatId(result.beatId);
     setTime(start);
+    return true;
   };
   const importFiles = async (files: FileList | null) => {
     if (!files?.length || busy) return;
@@ -794,34 +806,50 @@ export default function App() {
         failures.push(error(e));
       }
     }
+    const notAdded: MediaAsset[] = [];
     if (imported.length) {
       // Importou, já está na montagem (2026-12-06): o vídeo entra como
       // beat na última cena — primeiro clipe/beat, quando é o primeiro
       // arquivo — e o fluxo já segue para a edição (passo Legendas).
       // Não existe mais "selecionar o vídeo" depois de importar: quem
       // importa, já está editando. O botão "+" da biblioteca saiu junto.
+      // Regressão 2026-12-07: o add é verificado — se o vídeo não entrar
+      // na montagem, o aviso diz isso em vez de anunciar sucesso, e o
+      // fluxo só avança para Legendas quando pelo menos um vídeo entrou.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
-      for (const asset of imported) add(asset);
-      setScreen("wizard");
-      setStep(1);
+      for (const asset of imported) if (!add(asset)) notAdded.push(asset);
+      if (notAdded.length < imported.length) {
+        setScreen("wizard");
+        setStep(1);
+      }
     }
-    // HEVC (.mov de iPhone) que o aparelho não reproduz: avisa no aviso
-    // do App — o vídeo importou, mas pode não tocar bem na prévia.
-    const warnings = [
-      ...failures,
-      ...new Set(
-        imported
-          .map((a) => a.warning)
-          .filter((w): w is string => Boolean(w)),
-      ),
-    ];
-    setNotice(
-      warnings.length
-        ? warnings.join(" ")
-        : imported.length === 1
-          ? `"${imported[0].name}" importado e já na montagem — revise a legenda.`
-          : `${imported.length} arquivos importados e já na montagem — revise a legenda.`,
-    );
+    // Aviso do App: a confirmação de sucesso nunca some — o aviso HEVC
+    // (e as falhas) se SOMAM a ela. Antes, importar um .mov num aparelho
+    // sem suporte a HEVC trocava "importado e já na montagem" só pelo
+    // aviso, e o usuário ficava sem confirmação de que o vídeo entrou.
+    const addedAssets = imported.filter((a) => !notAdded.includes(a));
+    const parts: string[] = [];
+    if (addedAssets.length === 1)
+      parts.push(
+        `"${addedAssets[0].name}" importado e já na montagem — revise a legenda.`,
+      );
+    else if (addedAssets.length > 1)
+      parts.push(
+        `${addedAssets.length} arquivos importados e já na montagem — revise a legenda.`,
+      );
+    if (notAdded.length)
+      parts.push(
+        `Não foi possível colocar na montagem: ${notAdded.map((a) => a.name).join(", ")}. Importe de novo.`,
+      );
+    if (failures.length)
+      parts.push(
+        `Não foi possível importar ${failures.length} arquivo(s): ${failures.join(" ")}`,
+      );
+    for (const w of new Set(
+      imported.map((a) => a.warning).filter((w): w is string => Boolean(w)),
+    ))
+      parts.push(w);
+    setNotice(parts.join(" "));
     setBusy(false);
     void navigator.storage?.persist?.().catch(() => {});
   };
