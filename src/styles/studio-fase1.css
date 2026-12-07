@@ -456,6 +456,7 @@ body {
 .wizard-main {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: grid;
   place-items: center;
   padding: 16px;
@@ -464,12 +465,17 @@ body {
   z-index: 1;
 }
 /* O card é VIDRO encorpado: translúcido e fosco sobre o degradê,
-   sombra forte, cantos generosos, borda clara + brilho interno. */
+   sombra forte, cantos generosos, borda clara + brilho interno.
+   SEM rolagem visível (2026-12-06): o card preenche a área e o
+   conteúdo cabe nele — o que é lista (legendas, beats) rola por
+   dentro, sem barra, no `.session-body`. */
 .wizard-card {
   width: 100%;
   max-width: 760px;
   max-height: 100%;
-  overflow-y: auto;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -616,6 +622,28 @@ body {
   border: 0;
   padding: 0;
   background: transparent;
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+/* O painel é a única parte que pode rolar — por dentro, SEM barra
+   visível (scrollbar-width: none + ::-webkit-scrollbar escondido): a
+   lista de legendas/beats tem tamanho variável (depende do vídeo) e
+   não cabe inteira num celular curto; o resto do passo (prévia,
+   rodapé) fica sempre visível. */
+.wizard-card .session-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-right: 2px;
+}
+.wizard-card .session-body::-webkit-scrollbar {
+  display: none;
 }
 .wizard-card .clip-adjustments {
   margin: 0;
@@ -626,16 +654,24 @@ body {
   border-radius: 20px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-/* A prévia dentro do card: altura fixa, o canvas 9:16 cabe inteiro. */
+/* A prévia dentro do card: altura flexível — o palco encolhe para o
+   resto do passo caber no viewport, sem rolagem. */
 .wizard-preview {
-  height: 420px;
-  flex-shrink: 0;
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 220px;
 }
 .wizard-preview-compact {
-  height: min(44vh, 400px);
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 200px;
+  max-height: min(44vh, 400px);
 }
 .wizard-preview-hero {
-  height: min(62vh, 680px);
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 240px;
+  max-height: min(62vh, 680px);
 }
 .wizard-preview > .preview-wrap {
   height: 100%;
@@ -650,13 +686,18 @@ body {
   line-height: 1.35;
   margin: 0;
 }
-/* Rodapé do card: vidro por cima do conteúdo que rola por baixo —
-   sempre visível (grudado embaixo enquanto o card rola). */
+/* Rodapé do card: vidro por cima do conteúdo — sempre visível, no fim
+   do card (margin-top: auto), sem estourar a largura. Os botões podem
+   quebrar linha e encolhem (min-width: 0): o corte do "Continuar para…"
+   na borda direita vinha do nowrap + flex sem wrap — os dois botões
+   somavam mais que 390 px. No celular eles empilham (ver o media query
+   abaixo), com o principal em cima. */
 .wizard-card-footer {
   position: sticky;
   bottom: 0;
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
   padding: 14px 0 2px;
@@ -664,6 +705,13 @@ body {
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   backdrop-filter: blur(14px) saturate(130%);
   border-top: 1px solid var(--glass-border);
+}
+.wizard-card-footer > button {
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
 }
 .wizard-card-footer > button:not(.primary) {
   color: var(--muted);
@@ -675,7 +723,7 @@ body {
   width: 100%;
   max-width: 640px;
   max-height: 100%;
-  overflow-y: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -890,19 +938,85 @@ body {
   flex-wrap: wrap;
 }
 
-/* Prévia dentro do vidro: palco escuro, borda clara. */
+/* Prévia dentro do vidro: palco escuro, borda clara. O palco é OPACO
+   e sem blur (2026-12-06): o vidro fica no card, não em cima do vídeo
+   tocando — menos custo de composição no Safari do iPhone. */
 .wizard-card .preview-wrap {
   background: transparent;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.wizard-card .preview-heading {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.wizard-card .transport {
+  flex-wrap: wrap;
+}
+.wizard-card .time-entry {
+  min-width: 0;
 }
 .wizard-card .preview-stage {
-  background: rgba(16, 16, 42, 0.5);
+  background: #10102a;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid var(--glass-border);
   border-radius: 20px;
 }
 .wizard-card .canvas-shell {
   background: #10102a;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 16px;
+}
+/* Prévia NATIVA (2026-12-06): o <video> toca por hardware dentro
+   deste quadro — sem drawImage no canvas. O quadro tem a proporção do
+   projeto; o vídeo preenche com object-fit (conter/preencher). */
+.preview-native-wrap {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #10102a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.preview-native {
+  width: 100%;
+  height: 100%;
+}
+.preview-native video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #10102a;
+}
+.preview-native video[data-fit="preencher"] {
+  object-fit: cover;
+}
+/* Legenda sobre o vídeo nativo: mesmo estilo Reel do canvas (branca,
+   grossa, com contorno preto). */
+.preview-native-caption {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 12%;
+  z-index: 3;
+  text-align: center;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-shadow:
+    0 2px 0 #000,
+    0 0 8px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.preview-hidden {
+  display: none !important;
 }
 .wizard-card .transport .play {
   background: var(--accent-gradient);
@@ -929,7 +1043,17 @@ body {
 .wizard-card .preview-heading select {
   min-height: 28px;
 }
-/* Linhas da biblioteca: botões compactos para o card não esticar. */
+/* Linhas da biblioteca: botões compactos para o card não esticar.
+   Nome de arquivo longo (ex.: copy_….mov) não estoura o card. */
+.wizard-card .asset-copy {
+  min-width: 0;
+}
+.wizard-card .asset-copy strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wizard-card .asset-card button {
   min-height: 36px;
   padding: 5px;
@@ -995,12 +1119,26 @@ body {
     border-radius: 32px;
   }
   .wizard-preview-compact {
-    height: min(40vh, 320px);
+    min-height: 180px;
+    max-height: min(40vh, 320px);
   }
   .wizard-preview {
-    height: 360px;
+    min-height: 200px;
   }
   .wizard-preview-hero {
-    height: min(56vh, 520px);
+    min-height: 220px;
+    max-height: min(56vh, 520px);
+  }
+  /* Rodapé empilhado: o principal ("Continuar para…") em cima, em
+     largura total, e o "Voltar" embaixo — nunca cortado na borda. */
+  .wizard-card-footer {
+    flex-direction: column;
+  }
+  .wizard-card-footer > .primary {
+    order: -1;
+    width: 100%;
+  }
+  .wizard-card-footer > button {
+    width: 100%;
   }
 }

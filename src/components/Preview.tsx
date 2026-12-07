@@ -2,7 +2,7 @@ import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
 import { Composition } from "../editor/engine";
-import { clamp, projectDuration } from "../editor/operations";
+import { activeAt, clamp, projectDuration } from "../editor/operations";
 import { formatTimeInput, parseTimeInput } from "../editor/timeparse";
 interface Props {
   project: KiroProject;
@@ -45,11 +45,28 @@ export default function Preview({
   const canvas = useRef<HTMLCanvasElement>(null),
     engine = useRef<Composition | undefined>(undefined),
     seekVersion = useRef(0);
+  // Prévia nativa (2026-12-06): o elemento <video> do clipe ativo mora
+  // neste contêiner e toca por hardware — o canvas fica escondido
+  // enquanto há vídeo ativo. `nativeState` guarda o que o rAF viu por
+  // último, para o React só re-renderizar quando o modo muda.
+  const nativeHost = useRef<HTMLDivElement>(null);
+  const nativeState = useRef<{ active: boolean; fit?: string }>({
+    active: false,
+    fit: undefined,
+  });
+  const [nativeActive, setNativeActive] = useState(false);
+  const [nativeFit, setNativeFit] = useState<"conter" | "preencher">("conter");
   const latest = useRef({ project, time, playing, onTime, onPlaying });
   latest.current = { project, time, playing, onTime, onPlaying };
   const [status, setStatus] = useState(""),
     [ready, setReady] = useState(false),
-    [quality, setQuality] = useState(540),
+    // No celular a prévia nasce leve (360): o canvas menor custa menos
+    // ao Safari e a prévia nativa (que é o caminho principal no iPhone)
+    // nem usa o canvas — a qualidade só vale para trechos sem vídeo.
+    [quality, setQuality] = useState(
+      () =>
+        typeof window !== "undefined" && window.innerWidth <= 768 ? 360 : 540,
+    ),
     [timeText, setTimeText] = useState(() => formatTimeInput(time)),
     [timeNote, setTimeNote] = useState("");
   const timeInputFocused = useRef(false);
@@ -124,6 +141,13 @@ export default function Preview({
     return () => {
       cancelled = true;
       next.dispose();
+      // O elemento <video> da prévia nativa morava no contêiner: tira
+      // ele da tela ao trocar de composição (o dispose já limpou o src).
+      nativeHost.current?.replaceChildren();
+      if (nativeState.current.active) {
+        nativeState.current = { active: false, fit: undefined };
+        setNativeActive(false);
+      }
     };
   }, [resourceKey]);
   useEffect(() => {
@@ -146,6 +170,31 @@ export default function Preview({
       lastPublished = 0;
     const draw = (now: number) => {
       const state = latest.current;
+      // Prévia nativa: move o elemento <video> do clipe ativo para o
+      // contêiner (só quando muda — a comparação é barata por quadro) e
+      // tira ele quando não há vídeo ativo. O vídeo toca por hardware no
+      // iOS; o canvas só desenha trechos sem vídeo (imagem/texto/áudio).
+      const native = engine.current?.activeVideoClip() ?? null;
+      const host = nativeHost.current;
+      if (host) {
+        if (native && host.firstChild !== native.element) {
+          native.element.dataset.fit = native.fit ?? "conter";
+          host.replaceChildren(native.element);
+        } else if (!native && host.firstChild) {
+          host.replaceChildren();
+        }
+      }
+      if (
+        nativeState.current.active !== !!native ||
+        nativeState.current.fit !== (native?.fit ?? undefined)
+      ) {
+        nativeState.current = {
+          active: !!native,
+          fit: native?.fit ?? undefined,
+        };
+        setNativeActive(!!native);
+        setNativeFit(native?.fit === "preencher" ? "preencher" : "conter");
+      }
       if (state.playing) {
         const duration = projectDuration(state.project);
         // O tempo vem do vídeo ativo (engine.videoTime): se o vídeo está
@@ -172,9 +221,10 @@ export default function Preview({
         // Desenha só quando há quadro novo (o currentTime do vídeo
         // mudou): repintar o último quadro a cada rAF é o que deixava a
         // prévia parecendo foto. Sem vídeo ativo, desenha todo quadro.
+        // Com vídeo ativo, nem desenha: o vídeo nativo já está na tela.
         const newFrame =
           videoTime === null || videoTime !== lastDrawnVideoTime.current;
-        if (newFrame) {
+        if (newFrame && !native) {
           lastDrawnVideoTime.current = videoTime;
           engine.current?.draw(
             Math.min(
@@ -183,6 +233,8 @@ export default function Preview({
             ),
             { skipUnready: true },
           );
+        } else if (newFrame) {
+          lastDrawnVideoTime.current = videoTime;
         }
         // "Carregando quadro…" quando a busca passa de 500 ms.
         const seeking = engine.current?.seeking() ?? false;
@@ -231,6 +283,13 @@ export default function Preview({
   const movable = !!selectedClip && selectedClip.type !== "audio";
   const factor =
     quality / Math.min(project.settings.width, project.settings.height);
+  // Legenda ativa neste instante (clipe de texto da timeline): na
+  // prévia nativa ela vira sobreposição HTML sobre o vídeo, porque o
+  // canvas — que desenhava a legenda — está escondido.
+  const captionClip = project.tracks
+    .flatMap((t) => t.clips)
+    .find((c) => c.type === "text" && activeAt(c, time));
+  const captionText = captionClip?.text ?? "";
   return (
     <section className="preview-wrap">
       <div className="preview-heading">
@@ -278,7 +337,32 @@ export default function Preview({
         </div>
       </div>
       <div className="preview-stage">
-        <div className="canvas-shell" data-aspect={project.settings.aspectRatio}>
+        <div
+          className={`preview-native-wrap ${nativeActive ? "" : "preview-hidden"}`}
+          style={{
+            aspectRatio: project.settings.aspectRatio.replace(":", " / "),
+          }}
+        >
+          <div
+            className="preview-native"
+            ref={nativeHost}
+            data-testid="preview-video"
+          />
+          {captionText && (
+            <div className="preview-native-caption" aria-hidden="true">
+              {captionText}
+            </div>
+          )}
+          {safeZone && (
+            <div className="safe-zone" aria-hidden="true">
+              <span>Zona segura — aqui nada é coberto pelos botões do app</span>
+            </div>
+          )}
+        </div>
+        <div
+          className={`canvas-shell ${nativeActive ? "preview-hidden" : ""}`}
+          data-aspect={project.settings.aspectRatio}
+        >
           <canvas
             ref={canvas}
             width={Math.round(project.settings.width * factor)}
@@ -343,7 +427,7 @@ export default function Preview({
           <div className="preview-message">
             <strong>{status || "Sua próxima história começa aqui"}</strong>
             {!duration && (
-              <span>Importe arquivos e adicione suas cenas à timeline.</span>
+              <span>Importe um vídeo — ele já entra na montagem.</span>
             )}
           </div>
         )}

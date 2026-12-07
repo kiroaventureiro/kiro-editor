@@ -2,16 +2,18 @@
  * Biblioteca (revisão radical-mínima, 2026-12-06): só o card para inserir
  * o vídeo. Nada de título da seção, busca, botões de texto/SRT, seletor
  * de trilha ou aviso de armazenamento — o passo de Importação é só isto:
- * a zona de importação e os arquivos importados (com Adicionar e Excluir).
- * O SRT vive no passo Legendas e o texto nasce como beat na Escrita.
+ * a zona de importação e os arquivos importados (com Excluir).
+ * Não há botão "adicionar à montagem": o vídeo importado JÁ entra na
+ * montagem sozinho (primeiro beat) e o fluxo segue para a edição —
+ * importar é editar, sem seleção manual depois. O SRT vive no passo
+ * Legendas e o texto nasce como beat na importação.
  */
-import { Plus, Trash2, Upload, Link2 } from "lucide-react";
+import { Trash2, Upload, Link2 } from "lucide-react";
 import { useState } from "react";
 import type { MediaAsset } from "../editor/types";
 interface Props {
   assets: MediaAsset[];
   onImport: (files: FileList | null) => void;
-  onAddToTimeline: (asset: MediaAsset) => void;
   onRelink: (id: string, file: File) => void;
   busy: boolean;
   /**
@@ -27,7 +29,6 @@ interface Props {
 export default function MediaLibrary({
   assets,
   onImport,
-  onAddToTimeline,
   onRelink,
   busy,
   onDeleteAsset,
@@ -95,14 +96,7 @@ export default function MediaLibrary({
                 {a.warning && <span className="asset-warning">{a.warning}</span>}
               </div>
               <div className="asset-actions">
-                {a.path ? (
-                  <button
-                    aria-label={`Adicionar ${a.name}`}
-                    onClick={() => onAddToTimeline(a)}
-                  >
-                    <Plus size={18} />
-                  </button>
-                ) : (
+                {!a.path && (
                   <label className="relink" title="Reconectar arquivo">
                     <Link2 size={18} />
                     <input

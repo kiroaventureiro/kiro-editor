@@ -162,6 +162,29 @@ export class Composition {
       if (r instanceof HTMLVideoElement && r.seeking) return true;
     return false;
   }
+  /**
+   * O clipe de vídeo ativo neste instante, com o elemento <video> dele —
+   * para a prévia NATIVA: o vídeo toca no próprio elemento (caminho de
+   * hardware do iPhone, playsInline), em vez de ser desenhado quadro a
+   * quadro no canvas com drawImage. O canvas anterior era o que deixava
+   * a prévia parecendo foto no iPhone: cada drawImage de um quadro HEVC
+   * 1080×1920, somado ao blur do vidro por cima, não acompanhava o
+   * relógio. null quando não há clipe de vídeo ativo (trecho só de
+   * áudio/imagem/texto) — aí a prévia volta para o canvas.
+   */
+  activeVideoClip(): {
+    element: HTMLVideoElement;
+    fit?: Clip["fit"];
+  } | null {
+    for (const track of this.project.tracks)
+      for (const c of track.clips) {
+        if (c.type !== "video" || !activeAt(c, this.targetTime)) continue;
+        const media = this.resources.get(c.id);
+        if (!(media instanceof HTMLVideoElement)) continue;
+        return { element: media, fit: c.fit };
+      }
+    return null;
+  }
   sync(time: number, playing: boolean) {
     if (this.failure) throw this.failure;
     this.targetTime = time;

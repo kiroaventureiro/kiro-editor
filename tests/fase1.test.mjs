@@ -85,7 +85,7 @@ const storyProject = () => {
   return story.applyStoryToProject(p, s);
 };
 
-test("Escrita: adicionar beat sem mídia nasce com placeholder de 3 s e pode ganhar texto", () => {
+test("História: adicionar beat sem mídia nasce com placeholder de 3 s e pode ganhar texto", () => {
   const p = storyProject();
   const s = p.story;
   const scene = story.activeEpisode(s).scenes[0];
@@ -99,7 +99,7 @@ test("Escrita: adicionar beat sem mídia nasce com placeholder de 3 s e pode gan
   assert.ok(issues.some((i) => i.beatId === result.beatId && i.level === "aviso"));
 });
 
-test("Escrita: adicionar cena e marcar o gancho é exclusivo", () => {
+test("História: adicionar cena e marcar o gancho é exclusivo", () => {
   const p = storyProject();
   const s = p.story;
   const ep = story.activeEpisode(s);
@@ -219,21 +219,20 @@ test("SRT: a legenda anexa ao beat que ela cobre no tempo e vira fala", () => {
   assert.equal(textBeats[0].text, "Fim");
 });
 
-test("Sessões automáticas: Transições, Legendas e Áudio têm padrão e futuro definidos", () => {
-  for (const id of ["transicoes", "legendas", "audio"]) {
+test("Sessões automáticas: Transições e Áudio têm padrão e futuro definidos", () => {
+  for (const id of ["transicoes", "audio"]) {
     const meta = sessions.SESSION_META[id];
     assert.equal(meta.available, false);
     assert.ok(meta.autoNote, `${id} precisa do padrão aplicado`);
     assert.ok(meta.autoFuture, `${id} precisa do que vem na Fase 2`);
   }
-  for (const id of ["escrita", "cortes", "publicacao"]) {
+  for (const id of ["legendas", "cortes", "publicacao"]) {
     assert.equal(sessions.SESSION_META[id].available, true);
   }
   assert.deepEqual(sessions.SESSION_ORDER, [
-    "escrita",
+    "legendas",
     "cortes",
     "transicoes",
-    "legendas",
     "audio",
     "publicacao",
   ]);

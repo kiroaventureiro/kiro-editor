@@ -1,12 +1,12 @@
 /**
  * Painéis das sessões (Fase 1): uma decisão por tela.
  *
- * Escrita — roteiro e falas, gancho exclusivo, tipo do beat, legenda na
- * tela, adicionar beat/cena.
+ * Legendas — revisão do texto que aparece na tela, um trecho por vez.
+ * O vídeo já está pronto: não se escreve fala, só se ajusta a legenda.
  * Cortes — um cartão por beat inteiro, reordenar dentro da cena e entre
  * cenas, registro de cortes sempre visível, com motivo e Restaurar.
- * Transições / Legendas / Áudio — painéis "automático": mostram o padrão
- * aplicado e o que a sessão vai decidir na Fase 2 (sem botão morto).
+ * Transições / Áudio — painéis "automático": mostram o padrão aplicado
+ * e o que a sessão vai decidir na Fase 2 (sem botão morto).
  * Publicação — check da história com "Ir para o beat", capa por beat,
  * preset com dimensões e formato real, legenda + hashtags, exportar.
  */
@@ -41,9 +41,6 @@ interface SessionsPanelProps {
   onUpdateBeat: (beatId: string, patch: Partial<Beat>) => void;
   onUpdateScene: (sceneId: string, patch: Partial<Scene>) => void;
   onUpdateEpisode: (patch: Partial<Episode>) => void;
-  onAddBeat: (sceneId: string) => void;
-  onAddScene: () => void;
-  onSetHook: (beatId: string) => void;
   onMoveBeat: (beatId: string, direction: -1 | 1) => void;
   onMoveBeatToScene: (beatId: string, direction: -1 | 1) => void;
   onCutBeat: (
@@ -107,179 +104,45 @@ export default function SessionsPanel(props: SessionsPanelProps) {
     setCutReason("");
   };
 
-  const focusBeatText = (beatId: string) => {
-    document.getElementById(`beat-text-${beatId}`)?.focus();
-  };
-
   return (
     <section className="sessions-panel" aria-label="Sessão">
-      {session === "escrita" && (
+      {session === "legendas" && (
         <div className="session-body">
           <p className="panel-tip">
-            Episódio <strong>{episode.title}</strong> — escreva as falas de
-            cada cena. O gancho é o primeiro beat: o que faz o espectador
-            ficar nos 2 primeiros segundos. Um beat pode nascer sem mídia:
-            escreva o roteiro e importe o vídeo depois.
+            O vídeo já está pronto — aqui você só revisa o texto que
+            aparece na tela, um trecho por vez. A legenda nasce do que já
+            foi dito no vídeo; edite o texto e a prévia mostra na hora.
           </p>
-          {episode.scenes.map((scene, si) => (
-            <fieldset key={scene.id} className="scene-block">
-              <legend>
-                Cena {si + 1} · {scene.title}
-              </legend>
-              <label>
-                Título da cena
-                <input
-                  value={scene.title}
-                  onFocus={props.onBegin}
-                  onBlur={props.onEnd}
-                  onChange={(e) =>
-                    props.onUpdateScene(scene.id, { title: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                O que esta cena precisa entregar?
-                <input
-                  value={scene.purpose}
-                  placeholder="Ex.: revelar que o fantasma é o cachorro"
-                  onFocus={props.onBegin}
-                  onBlur={props.onEnd}
-                  onChange={(e) =>
-                    props.onUpdateScene(scene.id, { purpose: e.target.value })
-                  }
-                />
-              </label>
-              {scene.beats.map((beat) => (
-                <div
-                  key={beat.id}
-                  className={`beat-row ${props.selectedBeatId === beat.id ? "beat-selected" : ""}`}
-                >
-                  <div className="beat-row-top">
-                    <select
-                      aria-label="Tipo do beat"
-                      value={beat.kind}
-                      onChange={(e) =>
-                        props.onUpdateBeat(beat.id, {
-                          kind: e.target.value as BeatKind,
-                        })
-                      }
-                    >
-                      {(Object.keys(KIND_LABELS) as BeatKind[]).map((k) => (
-                        <option key={k} value={k}>
-                          {KIND_LABELS[k]}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className={beat.hook ? "hook-on" : ""}
-                      aria-pressed={beat.hook}
-                      title="Marcar este beat como o gancho dos 2 primeiros segundos"
-                      onClick={() => props.onSetHook(beat.id)}
-                    >
-                      {beat.hook ? "★ Gancho" : "Marcar gancho"}
-                    </button>
-                    <label className="beat-check">
-                      <input
-                        type="checkbox"
-                        checked={beat.required}
-                        onChange={(e) =>
-                          props.onUpdateBeat(beat.id, {
-                            required: e.target.checked,
-                          })
-                        }
-                      />
-                      Obrigatório
-                    </label>
-                    <span className="beat-duration">
-                      {beat.clip.duration.toFixed(1)} s
-                    </span>
-                    {story.characters.length > 0 && (
-                      <select
-                        aria-label="Personagem do beat"
-                        value={beat.speakerId ?? ""}
-                        onChange={(e) =>
-                          props.onUpdateBeat(beat.id, {
-                            speakerId: e.target.value || undefined,
-                          })
-                        }
-                      >
-                        <option value="">Sem personagem</option>
-                        {story.characters.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                  <textarea
-                    id={`beat-text-${beat.id}`}
-                    aria-label={`Fala do beat (${beat.kind})`}
-                    rows={2}
-                    value={beat.text}
-                    placeholder="A fala, a reação ou a piada deste beat…"
+          <div className="caption-review">
+            {allBeats(story).map((beat) => {
+              const start = beatStartTime(story, beat.id) ?? beat.clip.start;
+              const text = beat.caption?.text ?? beat.text;
+              return (
+                <div className="caption-row" key={beat.id}>
+                  <span className="caption-row-time">
+                    {start.toFixed(1)} s · {KIND_LABELS[beat.kind]}
+                  </span>
+                  <input
+                    aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
+                    value={text}
                     onFocus={props.onBegin}
                     onBlur={props.onEnd}
                     onChange={(e) =>
-                      props.onUpdateBeat(beat.id, { text: e.target.value })
+                      props.onUpdateBeat(beat.id, {
+                        text: e.target.value,
+                        caption: e.target.value.trim()
+                          ? { text: e.target.value, styleId: "reel" }
+                          : null,
+                      })
                     }
                   />
-                  {beat.kind === "fala" && !beat.text.trim() && (
-                    <p className="beat-warning">
-                      ⚠ Falta a fala deste beat.{" "}
-                      <button onClick={() => focusBeatText(beat.id)}>
-                        Escrever agora
-                      </button>
-                    </p>
-                  )}
-                  <label className="beat-caption-label">
-                    Legenda na tela
-                    <input
-                      value={
-                        beat.caption?.text ??
-                        (beat.kind === "fala" ? beat.text : "")
-                      }
-                      placeholder="Padrão: a própria fala"
-                      onFocus={props.onBegin}
-                      onBlur={props.onEnd}
-                      onChange={(e) =>
-                        props.onUpdateBeat(beat.id, {
-                          caption: e.target.value.trim()
-                            ? { text: e.target.value, styleId: "reel" }
-                            : null,
-                        })
-                      }
-                    />
-                  </label>
-                  {beat.speechStart !== undefined &&
-                    beat.speechEnd !== undefined && (
-                      <small className="beat-speech">
-                        Fala em {beat.speechStart.toFixed(1)}–
-                        {beat.speechEnd.toFixed(1)} s do clipe — aparar fora
-                        desse intervalo.
-                      </small>
-                    )}
-                  {beat.clip.type === "video" && !beat.clip.assetId && (
-                    <small className="beat-speech">
-                      Sem mídia ainda — importe o vídeo na Biblioteca e
-                      adicione à timeline.
-                    </small>
-                  )}
                 </div>
-              ))}
-              {!scene.beats.length && (
-                <p className="panel-tip">
-                  Esta cena ainda não tem beats.
-                </p>
-              )}
-              <button onClick={() => props.onAddBeat(scene.id)}>
-                + Adicionar beat
-              </button>
-            </fieldset>
-          ))}
-          <button className="primary" onClick={props.onAddScene}>
-            + Nova cena
-          </button>
+              );
+            })}
+          </div>
+          <p className="panel-tip">
+            O SRT importado cai aqui, um texto por trecho.
+          </p>
         </div>
       )}
 
@@ -438,9 +301,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
         </div>
       )}
 
-      {(session === "transicoes" ||
-        session === "legendas" ||
-        session === "audio") && (
+      {(session === "transicoes" || session === "audio") && (
         <div className="session-body">
           <p className="panel-tip">
             <strong>{SESSION_META[session].label} — automático</strong>
@@ -449,31 +310,9 @@ export default function SessionsPanel(props: SessionsPanelProps) {
           <p className="panel-tip">
             {session === "transicoes" &&
               `Agora: ${episode.scenes.length} cena(s) ligadas por corte seco.`}
-            {session === "legendas" &&
-              `Agora: ${allBeats(story).filter((b) => b.caption || (b.kind === "fala" && b.text.trim())).length} fala(s) com legenda na tela, no estilo Reel do canal.`}
             {session === "audio" &&
               `Agora: ${allBeats(story).filter((b) => b.clip.type === "audio").length} clipe(s) de áudio, com o volume original.`}
           </p>
-          {session === "legendas" && (
-            <div className="caption-review">
-              {allBeats(story).map((beat) => {
-                const start = beatStartTime(story, beat.id) ?? beat.clip.start;
-                const text = beat.caption?.text ?? beat.text;
-                return (
-                  <div className="caption-row" key={beat.id}>
-                    <span className="caption-row-time">
-                      {start.toFixed(1)} s · {beat.kind}
-                    </span>
-                    <input
-                      aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
-                      value={text}
-                      onChange={(e) => props.onUpdateBeat(beat.id, { text: e.target.value })}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
           <p className="panel-tip">{SESSION_META[session].autoFuture}</p>
         </div>
       )}

@@ -237,21 +237,20 @@ test("remover cena mostra as dependências, mas não bloqueia", () => {
   assert.match(result.warnings[0], /A perseguição/);
 });
 
-test("sessões: Escrita, Cortes e Publicação funcionam; as outras são automáticas", () => {
+test("sessões: Legendas, Cortes e Publicação funcionam; as outras são automáticas", () => {
   assert.deepEqual(
     sessions.SESSION_ORDER,
-    ["escrita", "cortes", "transicoes", "legendas", "audio", "publicacao"],
+    ["legendas", "cortes", "transicoes", "audio", "publicacao"],
   );
-  assert.equal(sessions.SESSION_META.escrita.available, true);
+  assert.equal(sessions.SESSION_META.legendas.available, true);
   assert.equal(sessions.SESSION_META.cortes.available, true);
   assert.equal(sessions.SESSION_META.publicacao.available, true);
   assert.equal(sessions.SESSION_META.transicoes.available, false);
-  assert.equal(sessions.SESSION_META.legendas.available, false);
   assert.equal(sessions.SESSION_META.audio.available, false);
   // Enter avança pulando as automáticas: Cortes → Publicação.
   assert.equal(sessions.nextSession("cortes"), "publicacao");
   const s = story.createStoryProject();
-  assert.equal(sessions.sessionStatus(s, "escrita"), "em andamento");
+  assert.equal(sessions.sessionStatus(s, "legendas"), "em andamento");
 });
 
 test("novo projeto nasce 9:16 com história (1 episódio, 1 cena)", () => {

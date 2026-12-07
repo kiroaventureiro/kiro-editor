@@ -79,3 +79,36 @@ test("storage reabre o banco quando a conexão fecha no meio do uso", () => {
   assert.match(storageSrc, /onclose/);
   assert.match(storageSrc, /InvalidStateError/);
 });
+
+test("engine expõe activeVideoClip() — a prévia nativa lê o vídeo ativo", () => {
+  assert.match(engineSrc, /activeVideoClip\(\)/);
+  assert.match(engineSrc, /return \{ element: media, fit: c\.fit \}/);
+  assert.match(engineSrc, /instanceof HTMLVideoElement/);
+});
+
+test("Preview: prévia nativa com o elemento <video> por hardware", () => {
+  const previewSrc = readFileSync(
+    join(root, "src/components/Preview.tsx"),
+    "utf8",
+  );
+  assert.match(previewSrc, /data-testid="preview-video"/);
+  assert.match(previewSrc, /activeVideoClip\(\)/);
+  assert.match(previewSrc, /nativeHost/);
+  // Com vídeo ativo o canvas não desenha — o vídeo nativo já está na tela.
+  assert.match(previewSrc, /if \(newFrame && !native\)/);
+  // A legenda vira sobreposição HTML sobre o vídeo nativo.
+  assert.match(previewSrc, /preview-native-caption/);
+  assert.match(previewSrc, /captionClip/);
+  // No celular a prévia nasce leve (360): menos custo ao Safari.
+  assert.match(previewSrc, /window\.innerWidth <= 768 \? 360 : 540/);
+});
+
+test("Preview: palco opaco e sem blur sobre o vídeo", () => {
+  const css = readFileSync(
+    join(root, "src/styles/studio-fase1.css"),
+    "utf8",
+  );
+  const stage = css.slice(css.indexOf(".wizard-card .preview-stage"));
+  assert.match(stage.slice(0, 400), /background: #10102a/);
+  assert.match(stage.slice(0, 400), /backdrop-filter: none/);
+});

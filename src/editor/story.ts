@@ -967,7 +967,7 @@ export function checkStory(story: Story): StoryIssue[] {
             episodeId: episode.id,
             sceneId: scene.id,
             beatId: beat.id,
-            message: `Beat de fala sem texto na cena "${scene.title}". Escreva a fala na sessão Escrita.`,
+            message: `Beat de fala sem texto na cena "${scene.title}". Revise a legenda no passo Legendas.`,
           });
         if (beat.kind === "fala" && !beat.caption && !beat.text.trim())
           issues.push({

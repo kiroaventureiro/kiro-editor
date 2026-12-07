@@ -4,7 +4,13 @@
  * usa os botões do rodapé de cada card ("Continuar para …") e o atalho
  * de teclado 6 para ir à Publicação; a exportação abre pelo botão
  * "Exportar episódio" do passo Publicação. O mudo mora na Timeline
- * (card de Cortes, dentro de "Ver timeline") e o SRT no passo Legendas.
+ * (card de Cortes, dentro de "Ver timeline") e o SRT no passo Legendas
+ * (passo 1, logo depois da Importação).
+ *
+ * Correção 2026-12-06 (teste do Renato no celular): importar JÁ joga
+ * o vídeo na montagem e o fluxo segue sozinho para Legendas — não há
+ * mais botão "+" por arquivo; e a prévia é NATIVA (o <video> toca por
+ * hardware), então a amostra de cor lê o vídeo, não o canvas.
  */
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
@@ -89,22 +95,23 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".asset-card").length === 4,
   );
-  for (const file of [
-    "cena-1.webm",
-    "cena-2.webm",
-    "cena-3.webm",
-    "musica.wav",
-  ])
-    await page
-      .getByRole("button", { name: `Adicionar ${file}`, exact: true })
-      .click();
-  // A prévia vive no passo Cortes: navega pelos rodapés dos cards.
-  await page
-    .getByRole("button", { name: "Continuar para Escrita", exact: true })
-    .click();
+  // Importar já joga os 4 arquivos na montagem (um beat cada) e o
+  // fluxo segue sozinho para o passo Legendas — o rodapé dele é a
+  // prova de que a importação automática aconteceu.
   await page
     .getByRole("button", { name: "Continuar para Cortes", exact: true })
     .waitFor();
+  // O SRT vive no passo Legendas (passo 1): anexa a legenda ao beat
+  // que cobre 0,5–1,5 s e cria o clipe de texto na timeline.
+  await page
+    .getByLabel("Importar legendas SRT")
+    .setInputFiles(`${output}/legendas.srt`);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".clip-text").length === 1,
+  );
+  await page.getByLabel("Posição em segundos").fill("0.75");
+  await page.waitForTimeout(800);
+  // A prévia vive no passo Cortes: navega pelos rodapés dos cards.
   await page
     .getByRole("button", { name: "Continuar para Cortes", exact: true })
     .click();
@@ -116,16 +123,29 @@ try {
       !document.querySelector('button[aria-label="Reproduzir montagem"]')
         .disabled,
   );
-  // A prévia é uma instância por passo; a amostra de cor lê o canvas do
-  // card visível (os demais ficam montados, mas ocultos).
+  // A prévia é uma instância por passo; a amostra de cor lê a
+  // superfície visível — o vídeo nativo (data-testid="preview-video")
+  // quando há vídeo ativo, o canvas nos trechos sem vídeo.
   const pixel = () =>
-    page
-      .locator("canvas:visible")
-      .evaluate((c) =>
-        Array.from(
-          c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
-        ),
+    page.evaluate(() => {
+      const video = document.querySelector(
+        '[data-testid="preview-video"] video',
       );
+      if (video && video.readyState >= 2 && video.videoWidth) {
+        const c = document.createElement("canvas");
+        c.width = video.videoWidth;
+        c.height = video.videoHeight;
+        c.getContext("2d").drawImage(video, 0, 0);
+        return Array.from(
+          c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1)
+            .data,
+        );
+      }
+      const c = document.querySelector("canvas:visible");
+      return Array.from(
+        c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
+      );
+    });
   for (const [time, channel] of [
     [0.5, 0],
     [2.5, 1],
@@ -133,12 +153,25 @@ try {
   ]) {
     await page.getByLabel("Posição em segundos").fill(String(time));
     await page.waitForFunction((ch) => {
-      const c = document.querySelector(
-        ".wizard-card:not(.wizard-hidden) canvas",
+      const video = document.querySelector(
+        '[data-testid="preview-video"] video',
       );
-      const p = c
-        .getContext("2d")
-        .getImageData(c.width / 2, c.height / 2, 1, 1).data;
+      let p;
+      if (video && video.readyState >= 2 && video.videoWidth) {
+        const c = document.createElement("canvas");
+        c.width = video.videoWidth;
+        c.height = video.videoHeight;
+        c.getContext("2d").drawImage(video, 0, 0);
+        p = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1)
+          .data;
+      } else {
+        const c = document.querySelector(
+          ".wizard-card:not(.wizard-hidden) canvas",
+        );
+        p = c
+          .getContext("2d")
+          .getImageData(c.width / 2, c.height / 2, 1, 1).data;
+      }
       return p[ch] > 90 && p[ch] > p[(ch + 1) % 3] * 1.5;
     }, channel);
     console.log("Scrub frame", time, await pixel());
@@ -168,24 +201,6 @@ try {
   await page.waitForTimeout(150);
   assert((await pixel())[0] > 200, "Muting video must not hide the picture");
   await page.getByRole("button", { name: "Ativar Vídeo principal", exact: true }).click();
-  // O SRT vive no passo Legendas.
-  await page
-    .getByRole("button", { name: "Continuar para Transições", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Continuar para Legendas", exact: true })
-    .waitFor();
-  await page
-    .getByRole("button", { name: "Continuar para Legendas", exact: true })
-    .click();
-  await page
-    .getByLabel("Importar legendas SRT")
-    .setInputFiles(`${output}/legendas.srt`);
-  await page.waitForFunction(
-    () => document.querySelectorAll(".clip-text").length === 1,
-  );
-  await page.getByLabel("Posição em segundos").fill("0.75");
-  await page.waitForTimeout(800);
   await page.screenshot({ path: `${output}/desktop.png` });
   await page.reload();
   // Projeto com conteúdo abre na landing mínima.
@@ -322,7 +337,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 6; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 5; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -339,11 +354,11 @@ try {
         result: "passed",
         checks: [
           "minimal import card",
-          "add media to montage",
-          "scrub across three scenes in Cortes",
+          "import auto-adds media to montage and advances to Legendas",
+          "SRT captions in Legendas step",
+          "scrub across three scenes in Cortes (native video)",
           "continuous playback",
           "mute video track in timeline",
-          "SRT captions in Legendas step",
           "persistent media after reload",
           "720p video export",
           "all scenes in export",

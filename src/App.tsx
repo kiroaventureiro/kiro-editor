@@ -8,10 +8,12 @@
  * mínima — só o logo, uma linha curta e UM botão para começar a edição; os
  * projetos existentes ficam num link discreto.
  *
- * Passos (7): 0 Importação → 1 Escrita → 2 Cortes → 3 Transições →
- * 4 Legendas → 5 Áudio → 6 Publicação. A Importação é só a zona de
- * importação e os arquivos importados; o SRT vive no passo Legendas; o
- * formato do projeto é escolhido no passo Publicação, junto ao preset.
+ * Passos (6): 0 Importação → 1 Legendas → 2 Cortes → 3 Transições →
+ * 4 Áudio → 5 Publicação. A Importação é só a zona de importação e os
+ * arquivos importados — o vídeo importado já entra na montagem como
+ * primeiro beat, sem precisar selecionar nada; o SRT vive no passo
+ * Legendas; o formato do projeto é escolhido no passo Publicação, junto
+ * ao preset.
  *
  * A história continua sendo a fonte da verdade (Fase 0): importar e
  * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
@@ -21,7 +23,7 @@
  * Timeline ficam montadas no DOM em TODOS os passos (dentro dos cards de
  * Importação e de Cortes, ocultas fora deles) — o teste conta `.asset-card`
  * e `.clip` depois do reload, na landing. O Preview é uma instância só por
- * vez e aparece nos cards de Escrita, Cortes e Publicação. A navegação do
+ * vez e aparece nos cards de Legendas, Cortes e Publicação. A navegação do
  * teste usa os botões do rodapé de cada card ("Continuar para …") e o
  * atalho de teclado 6 para ir à Publicação; a exportação abre pelo botão
  * "Exportar episódio" do passo Publicação.
@@ -52,7 +54,6 @@ import { assetUsage } from "./editor/assets";
 import {
   activeEpisode,
   addBeat,
-  addScene,
   allBeats,
   applyStoryToProject,
   attachCaptionClip,
@@ -67,7 +68,6 @@ import {
   moveBeatToScene,
   removeBeat,
   restoreCut,
-  setHook,
   splitBeat,
   updateBeatClip,
   updateEpisode,
@@ -119,13 +119,12 @@ const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[]
   { value: "21:9", label: "Ultrawide · 21:9" },
 ];
 
-/** Os 7 passos do assistente — um card por vez, sempre nesta ordem. */
+/** Os 6 passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
-  { id: "escrita", label: "Escrita" },
+  { id: "legendas", label: "Legendas" },
   { id: "cortes", label: "Cortes" },
   { id: "transicoes", label: "Transições" },
-  { id: "legendas", label: "Legendas" },
   { id: "audio", label: "Áudio" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
@@ -135,10 +134,6 @@ const AUTO_OPTION: Record<string, { title: string; note: string }> = {
   transicoes: {
     title: "Corte seco entre cenas — automático",
     note: "As cenas são ligadas por corte seco, sem transição aplicada.",
-  },
-  legendas: {
-    title: "Legenda Reel do canal — automático",
-    note: "As falas ganham legenda na tela, no estilo do canal.",
   },
   audio: {
     title: "Áudio original — automático",
@@ -166,7 +161,7 @@ export default function App() {
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
     [progress, setProgress] = useState<number | null>(null);
-  // Assistente: a tela (landing ou um passo) e o passo atual (0–6).
+  // Assistente: a tela (landing ou um passo) e o passo atual (0–5).
   // A tela inicial é a Importação quando o projeto está vazio; com
   // conteúdo (assets ou beats), a landing — o teste e2e depende disso.
   const [screen, setScreen] = useState<"landing" | "wizard">("wizard"),
@@ -331,23 +326,6 @@ export default function App() {
   const updateEpisodeFields = (patch: Partial<Episode>) => {
     editStory((s) => updateEpisode(s, activeEpisode(s).id, patch));
   };
-  const addBeatToScene = (sceneId: string) => {
-    const s = current.current.story ?? migrateLegacyProject(current.current);
-    const result = addBeat(s, sceneId);
-    if (!result.beatId) return;
-    edit((p) => applyStoryToProject(p, result.story));
-    selectBeat(result.beatId);
-  };
-  const addSceneToEpisode = () => {
-    const s = current.current.story ?? migrateLegacyProject(current.current);
-    const result = addScene(s, activeEpisode(s).id);
-    if (!result.sceneId) return;
-    edit((p) => applyStoryToProject(p, result.story));
-    setNotice("Nova cena criada. Escreva o que ela precisa entregar.");
-  };
-  const setHookBeat = (beatId: string) => {
-    editStory((s) => setHook(s, beatId));
-  };
   const moveBeatHandler = (beatId: string, direction: -1 | 1) => {
     const s = current.current.story ?? migrateLegacyProject(current.current);
     const result = moveBeat(s, beatId, direction);
@@ -397,7 +375,7 @@ export default function App() {
   };
   const goToBeat = (beatId: string) => {
     setScreen("wizard");
-    setStep(1);
+    setStep(1); // Legendas
     selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
@@ -420,7 +398,7 @@ export default function App() {
   /**
    * Fase 1 — ajuste do clipe escreve de volta no beat (transformação,
    * volume, velocidade, fades). A legenda é derivada do beat: editar o
-   * texto de um clipe de legenda muda a legenda do beat na Escrita.
+   * texto de um clipe de legenda muda a legenda do beat no passo Legendas.
    */
   const updateClip = (patch: Partial<Clip>) => {
     if (!selectedClip || locked) return;
@@ -436,7 +414,7 @@ export default function App() {
         return;
       }
       setNotice(
-        "A legenda nasce da fala do beat — edite na sessão Escrita.",
+        "A legenda nasce do beat — edite no passo Legendas.",
       );
       return;
     }
@@ -736,7 +714,7 @@ export default function App() {
           }
         }
       } else if (e.key >= "1" && e.key <= "6") {
-        // Atalhos das sessões (1–6): Escrita..Publicação.
+        // Atalhos das sessões (1–6): Legendas..Publicação.
         e.preventDefault();
         goStep(Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
@@ -817,9 +795,15 @@ export default function App() {
       }
     }
     if (imported.length) {
-      // Importar vai só para a biblioteca — nada é jogado na timeline
-      // sozinho. Quem quiser o vídeo na montagem adiciona ele.
+      // Importou, já está na montagem (2026-12-06): o vídeo entra como
+      // beat na última cena — primeiro clipe/beat, quando é o primeiro
+      // arquivo — e o fluxo já segue para a edição (passo Legendas).
+      // Não existe mais "selecionar o vídeo" depois de importar: quem
+      // importa, já está editando. O botão "+" da biblioteca saiu junto.
       edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
+      for (const asset of imported) add(asset);
+      setScreen("wizard");
+      setStep(1);
     }
     // HEVC (.mov de iPhone) que o aparelho não reproduz: avisa no aviso
     // do App — o vídeo importou, mas pode não tocar bem na prévia.
@@ -834,7 +818,9 @@ export default function App() {
     setNotice(
       warnings.length
         ? warnings.join(" ")
-        : `${imported.length} arquivo(s) importado(s) e armazenado(s).`,
+        : imported.length === 1
+          ? `"${imported[0].name}" importado e já na montagem — revise a legenda.`
+          : `${imported.length} arquivos importados e já na montagem — revise a legenda.`,
     );
     setBusy(false);
     void navigator.storage?.persist?.().catch(() => {});
@@ -1094,9 +1080,6 @@ export default function App() {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
     onUpdateEpisode: updateEpisodeFields,
-    onAddBeat: addBeatToScene,
-    onAddScene: addSceneToEpisode,
-    onSetHook: setHookBeat,
     onMoveBeat: moveBeatHandler,
     onMoveBeatToScene: moveBeatToSceneHandler,
     onCutBeat: cutBeat,
@@ -1150,7 +1133,7 @@ export default function App() {
     onAddTrack: (type: "video" | "audio") => {
       if (current.current.story) {
         setNotice(
-          "As trilhas são geradas pela história — adicione beats na sessão Escrita.",
+          "As trilhas são geradas pela história — importe um vídeo, que ele já entra na montagem como um beat.",
         );
         return;
       }
@@ -1204,11 +1187,12 @@ export default function App() {
     </div>
   );
   /**
-   * O conteúdo de cada passo. Todos os cards ficam montados no DOM (o
-   * ativo visível, os demais ocultos): a MediaLibrary (Importação) e a
-   * Timeline (Cortes) precisam existir sempre — o teste e2e conta
-   * `.asset-card` e `.clip` depois do reload, na landing. O Preview é
-   * uma instância só por vez e aparece nos passos 0, 1, 2 e 6.
+   * O conteúdo de cada passo (6 passos, 2026-12-06). Todos os cards
+   * ficam montados no DOM (o ativo visível, os demais ocultos): a
+   * MediaLibrary (Importação) e a Timeline (Cortes) precisam existir
+   * sempre — o teste e2e conta `.asset-card` e `.clip` depois do
+   * reload, na landing. O Preview é uma instância só por vez e aparece
+   * nos passos 1, 2 e 5.
    */
   const stepBody = (i: number) => {
     if (i === 0)
@@ -1217,7 +1201,6 @@ export default function App() {
           <MediaLibrary
             assets={project.assets}
             onImport={importFiles}
-            onAddToTimeline={add}
             onRelink={relink}
             busy={busy}
             onDeleteAsset={deleteAsset}
@@ -1232,8 +1215,25 @@ export default function App() {
           <div className="wizard-preview wizard-preview-compact">
             <Preview {...previewProps} />
           </div>
+          {activeCaption && (
+            <p className="wizard-preview-caption">{activeCaption}</p>
+          )}
+          <label className="srt-import">
+            Importar legendas SRT
+            <input
+              aria-label="Importar legendas SRT"
+              hidden
+              type="file"
+              accept=".srt,.vtt"
+              onChange={(e) => {
+                if (e.target.files?.[0])
+                  void importCaptions(e.target.files[0]);
+                e.target.value = "";
+              }}
+            />
+          </label>
           {story && (
-            <SessionsPanel story={story} session="escrita" {...panelProps} />
+            <SessionsPanel story={story} session="legendas" {...panelProps} />
           )}
           {stepFooter(1)}
         </>
@@ -1261,8 +1261,8 @@ export default function App() {
           {stepFooter(2)}
         </>
       );
-    if (i === 3 || i === 4 || i === 5) {
-      const session = (["transicoes", "legendas", "audio"] as const)[i - 3];
+    if (i === 3 || i === 4) {
+      const session = (["transicoes", "audio"] as const)[i - 3];
       const option = AUTO_OPTION[session];
       return (
         <>
@@ -1276,30 +1276,6 @@ export default function App() {
             </div>
             <span className="wizard-auto-seal">Selecionado</span>
           </div>
-          {i === 4 && (
-            <div className="wizard-preview wizard-preview-compact">
-              <Preview {...previewProps} />
-            </div>
-          )}
-          {i === 4 && activeCaption && (
-            <p className="wizard-preview-caption">{activeCaption}</p>
-          )}
-          {i === 4 && (
-            <label className="srt-import">
-              Importar legendas SRT
-              <input
-                aria-label="Importar legendas SRT"
-                hidden
-                type="file"
-                accept=".srt,.vtt"
-                onChange={(e) => {
-                  if (e.target.files?.[0])
-                    void importCaptions(e.target.files[0]);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          )}
           {story && (
             <SessionsPanel story={story} session={session} {...panelProps} />
           )}
@@ -1315,13 +1291,13 @@ export default function App() {
         {story && (
           <SessionsPanel story={story} session="publicacao" {...panelProps} />
         )}
-        {stepFooter(6)}
+        {stepFooter(5)}
       </>
     );
   };
   const stepWidthClass = (i: number) => {
     if (focus) return "wizard-card-xwide";
-    if (i === 6) return "wizard-card-xwide";
+    if (i === 5) return "wizard-card-xwide";
     if (i === 2) return "wizard-card-wide";
     return "";
   };
@@ -1341,7 +1317,7 @@ export default function App() {
           </div>
           <span className="landing-accent-bar" aria-hidden="true" />
           <p>
-            Edite seu vídeo passo a passo: importe, escreva, corte e
+            Edite seu vídeo passo a passo: importe, legende, corte e
             publique.
           </p>
           <button
@@ -1361,7 +1337,7 @@ export default function App() {
             className={`wizard-card ${stepWidthClass(i)} ${
               screen === "wizard" && step === i ? "" : "wizard-hidden"
             }`}
-            aria-label={`Passo ${i + 1} de 7: ${meta.label}`}
+            aria-label={`Passo ${i + 1} de 6: ${meta.label}`}
           >
             {stepBody(i)}
           </section>

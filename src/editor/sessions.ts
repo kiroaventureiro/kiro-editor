@@ -1,19 +1,20 @@
 /**
  * Sessões dinâmicas — o trabalho dentro de cada cena, uma decisão por tela.
  *
- * Ordem fixa: Escrita → Cortes → Transições → Legendas → Áudio → Publicação.
- * Fase 0: só Escrita, Cortes e Publicação funcionam; Transições, Legendas e
- * Áudio rodam como padrões automáticos do canal (a sessão própria vem na
- * Fase 2, com as particularidades). A barra de sessões mostra o estado de
- * cada uma: feita, em andamento ou com aviso.
+ * Ordem fixa (2026-12-06, direção aprovada pelo Renato): Legendas →
+ * Cortes → Transições → Áudio → Publicação. A Escrita saiu: o vídeo já
+ * está pronto, não se escreve fala — o passo Legendas só revisa o texto
+ * que aparece na tela, um trecho por vez. Transições e Áudio rodam como
+ * padrões automáticos do canal (a sessão própria vem na Fase 2, com as
+ * particularidades). A barra de sessões mostra o estado de cada uma:
+ * feita, em andamento ou com aviso.
  */
 import { checkStory, type Story } from "./story";
 
 export type SessionId =
-  | "escrita"
+  | "legendas"
   | "cortes"
   | "transicoes"
-  | "legendas"
   | "audio"
   | "publicacao";
 
@@ -30,16 +31,15 @@ export interface SessionMeta {
 }
 
 export const SESSION_ORDER: SessionId[] = [
-  "escrita",
+  "legendas",
   "cortes",
   "transicoes",
-  "legendas",
   "audio",
   "publicacao",
 ];
 
 export const SESSION_META: Record<SessionId, SessionMeta> = {
-  escrita: { id: "escrita", label: "Escrita", shortcut: "1", available: true },
+  legendas: { id: "legendas", label: "Legendas", shortcut: "1", available: true },
   cortes: { id: "cortes", label: "Cortes", shortcut: "2", available: true },
   transicoes: {
     id: "transicoes",
@@ -49,30 +49,24 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
     autoNote: "Corte seco entre cenas (padrão automático nesta fase).",
     autoFuture: "Na Fase 2 você escolhe a transição de cada cena (dissolve, slide, zoom) e a duração.",
   },
-  legendas: {
-    id: "legendas",
-    label: "Legendas",
-    shortcut: "4",
-    available: false,
-    autoNote: "Legenda Reel do canal, aplicada às falas (padrão automático).",
-    autoFuture: "Na Fase 2 a transcrição automática preenche as falas e você ajusta palavra por palavra.",
-  },
   audio: {
     id: "audio",
     label: "Áudio",
-    shortcut: "5",
+    shortcut: "4",
     available: false,
     autoNote: "Áudio original, sem redução automática (padrão automático).",
     autoFuture: "Na Fase 2: música de fundo com ducking durante a fala, normalização de volume e fades.",
   },
-  publicacao: { id: "publicacao", label: "Publicação", shortcut: "6", available: true },
+  publicacao: { id: "publicacao", label: "Publicação", shortcut: "5", available: true },
 };
 
 export type SessionStatus = "feita" | "em andamento" | "aviso";
 
 export function sessionStatus(story: Story, session: SessionId): SessionStatus {
   const issues = checkStory(story);
-  if (session === "escrita") {
+  if (session === "legendas") {
+    // A legenda é o texto que aparece na tela: o texto do beat (ou a
+    // legenda dele, quando existe). Beat sem texto vira aviso no check.
     const missingText = issues.some((i) =>
       i.message.includes("sem texto"),
     );
@@ -80,7 +74,8 @@ export function sessionStatus(story: Story, session: SessionId): SessionStatus {
     const beats = story.episodes.flatMap((e) =>
       e.scenes.flatMap((s) => s.beats),
     );
-    return beats.length && beats.every((b) => b.text.trim())
+    return beats.length &&
+      beats.every((b) => (b.caption?.text ?? b.text).trim())
       ? "feita"
       : "em andamento";
   }
