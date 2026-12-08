@@ -265,47 +265,51 @@ export function proposeDryCutForBeat(
   return { ...empty(), cuts, removedSeconds, newDuration: duration - removedSeconds, silenceCount: cuts.length };
 }
 
-/** Decodifica o áudio do vídeo e devolve o envelope de energia. */
+/** Extract and decode voice locally; only small files may use the whole-file fallback. */
 export async function analyzeVideoAudio(
   blob: Blob,
   windowSeconds = 0.05,
-): Promise<{
-  energy: number[];
-  windowSeconds: number;
-  duration: number;
-}> {
-  if (blob.size > 48 * 1024 * 1024)
-    throw new Error("Este vídeo é grande para analisar no aparelho — siga sem o corte seco. A mídia original foi mantida.");
-  if (typeof AudioContext === "undefined")
-    throw new Error(
-      "Não foi possível analisar o áudio neste navegador — siga sem o corte seco.",
-    );
-  const context = new AudioContext();
+): Promise<{ energy: number[]; windowSeconds: number; duration: number }> {
+  const AudioReader = typeof OfflineAudioContext === "undefined" ? undefined : OfflineAudioContext;
+  if (!AudioReader) throw new Error("Este navegador não conseguiu analisar áudio. Nada foi cortado.");
+  // No hardware playback, user gesture, or microphone is involved in this analysis.
+  const context = new AudioReader(1, 1, 24000);
+  const { extractDryCutAudio, isDryCutAudioError, MAX_ANALYSIS_SECONDS } = await import("./drycut-audio");
+  let buffer: AudioBuffer;
+  let start = 0;
   try {
-    const buffer = await context.decodeAudioData(await blob.arrayBuffer());
-    if (!buffer.numberOfChannels || buffer.duration <= 0)
-      throw new Error(
-        "Este vídeo não tem faixa de áudio para analisar — siga sem o corte seco.",
-      );
-    const energy = computeEnergyEnvelope(buffer.getChannelData(0), buffer.sampleRate, windowSeconds);
-    for (let ch = 1; ch < buffer.numberOfChannels; ch++) {
-      const channel = computeEnergyEnvelope(buffer.getChannelData(ch), buffer.sampleRate, windowSeconds);
-      channel.forEach((value, i) => { energy[i] = Math.max(energy[i], value); });
-    }
-    return {
-      energy,
-      windowSeconds,
-      duration: buffer.duration,
-    };
+    const onlyAudio = await extractDryCutAudio(blob);
+    start = onlyAudio.start;
+    buffer = await context.decodeAudioData(onlyAudio.data);
   } catch (e) {
-    if (e instanceof Error && e.message.includes("siga sem o corte seco"))
-      throw e;
-    throw new Error(
-      "Não foi possível analisar o áudio deste vídeo — siga sem o corte seco.",
-    );
-  } finally {
-    await context.close().catch(() => {});
+    if (blob.size > 24 * 1024 * 1024) {
+      if (isDryCutAudioError(e)) throw e;
+      throw new Error("Não consegui decodificar a faixa de áudio isolada neste navegador. Nada foi cortado.");
+    }
+    try {
+      start = 0;
+      buffer = await context.decodeAudioData(await blob.arrayBuffer());
+    } catch {
+      if (isDryCutAudioError(e)) throw e;
+      throw new Error("Não consegui analisar a faixa de áudio deste arquivo. Nada foi cortado.");
+    }
   }
+  if (!buffer.numberOfChannels || buffer.duration <= 0)
+    throw new Error("Este vídeo não tem faixa de áudio para analisar. Nada foi cortado.");
+  if (buffer.duration > MAX_ANALYSIS_SECONDS)
+    throw new Error("A faixa de áudio ultrapassa o limite de análise local. Nada foi cortado.");
+
+  // Align audio to the same source clock as the cuts. Unobserved leading
+  // windows are treated as protected, not silent.
+  const offset = Math.round(start / windowSeconds);
+  const energy = computeEnergyEnvelope(buffer.getChannelData(0), buffer.sampleRate, windowSeconds);
+  for (let ch = 1; ch < buffer.numberOfChannels; ch++) {
+    const channel = computeEnergyEnvelope(buffer.getChannelData(ch), buffer.sampleRate, windowSeconds);
+    channel.forEach((value, i) => { energy[i] = Math.max(energy[i], value); });
+  }
+  if (offset < 0) energy.splice(0, -offset);
+  if (offset > 0) energy.unshift(...Array.from({ length: offset }, () => 1));
+  return { energy, windowSeconds, duration: Math.max(0, start + buffer.duration) };
 }
 
 // ---- aplicar a proposta (só depois da aprovação do usuário) ----

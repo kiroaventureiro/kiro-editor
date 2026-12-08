@@ -1188,27 +1188,63 @@ body {
   position: fixed;
   inset: 0;
   z-index: 60;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  place-items: center;
   background: linear-gradient(180deg, #23234f 0%, #17173a 55%, #10102a 100%);
-  padding: max(16px, env(safe-area-inset-top)) 16px
-    max(16px, env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.review-card {
+  box-sizing: border-box;
+  width: min(100%, 560px);
+  height: min(740px, calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))));
+  display: grid;
+  grid-template-rows: minmax(160px, 1fr) auto;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(10px, 2.5vw, 18px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  background: #161632;
 }
 .review-overlay-video {
-  flex: 1 1 auto;
   min-height: 0;
-  display: flex;
+  min-width: 0;
+  display: grid;
 }
 .review-overlay-video > .preview-wrap {
-  flex: 1 1 auto;
-  min-height: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+}
+.review-card .preview-wrap.preview-minimal {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.review-card .preview-stage {
+  padding: 0;
+}
+.review-card .transport {
+  flex-wrap: wrap;
+  min-height: 48px;
+  gap: 5px 8px;
+}
+.review-card .preview-error {
+  max-height: 100%;
+  overflow: auto;
 }
 .review-overlay-actions {
-  flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 16px;
+  gap: 6px;
+}
+.review-volume {
+  margin: 0 0 2px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
 }
 .review-overlay-actions > .primary {
   width: 100%;

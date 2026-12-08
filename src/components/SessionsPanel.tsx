@@ -167,8 +167,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                 Trabalhando…
               </p>
               <p className="panel-tip">
-                Analisando o áudio e procurando os silêncios — sem mostrar
-                nada além disso.
+                Analisando a faixa de áudio neste aparelho. O vídeo original fica intacto.
               </p>
             </>
           )}
@@ -190,10 +189,10 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                 {fmt(props.dryCut.proposal.newDuration)} ·{" "}
                 {props.dryCut.proposal.silenceCount}{" "}
                 {props.dryCut.proposal.silenceCount === 1
-                  ? "silêncio removido"
-                  : "silêncios removidos"}
+                  ? "pausa sugerida"
+                  : "pausas sugeridas"}
               </p>
-              <p className="panel-tip">Nenhuma fala tocada.</p>
+              <p className="panel-tip">Nada foi cortado ainda. Ouça a proposta antes de aprovar.</p>
               <button className="primary" onClick={props.onDryCutReview}>
                 Ver o vídeo
               </button>
@@ -264,8 +263,8 @@ export default function SessionsPanel(props: SessionsPanelProps) {
               <p className="panel-tip">
                 {props.dryCut.proposal.silenceCount}{" "}
                 {props.dryCut.proposal.silenceCount === 1
-                  ? "silêncio removido"
-                  : "silêncios removidos"}
+                  ? "pausa cortada"
+                  : "pausas cortadas"}
                 , nenhuma fala tocada.
               </p>
               <button onClick={props.onDryCutUndoAll}>

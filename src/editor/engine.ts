@@ -214,6 +214,32 @@ export class Composition {
     await this.context.resume();
     return this.destination!.stream.getAudioTracks();
   }
+  /** Keep both activation requests in the direct Play tap, including WebKit. */
+  async startPreview(time: number): Promise<void> {
+    this.retryPlayback();
+    const hasMedia = [...this.resources.values()].some((media) => media instanceof HTMLMediaElement);
+    if (!hasMedia) {
+      this.sync(time, true);
+      return;
+    }
+    const audio = this.enableAudio(true);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      this.sync(time, true);
+      await Promise.race([
+        audio,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("O áudio não respondeu.")), 2500);
+        }),
+      ]);
+      if (this.context?.state !== "running") throw new Error("O áudio não iniciou.");
+    } catch {
+      void audio.catch(() => {});
+      throw new Error("Não foi possível ativar o áudio da prévia. Toque em reproduzir novamente.");
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   update(project: KiroProject) {
     this.project = project;
   }
@@ -277,14 +303,17 @@ export class Composition {
         const active = activeAt(c, time);
         const audible = active && !track.muted;
         const gain = this.gains.get(c.id);
-        if (gain)
+        if (gain) {
+          media.muted = false;
           gain.gain.value = audible
             ? effectiveVolume(c) * envelope(c, time)
             : 0;
-        else
+        } else {
+          media.muted = !audible;
           media.volume = audible
             ? clamp(effectiveVolume(c), 0, 1) * envelope(c, time)
             : 0;
+        }
         if (active && playing) this.wantsPlay.add(c.id);
         else {
           this.wantsPlay.delete(c.id);

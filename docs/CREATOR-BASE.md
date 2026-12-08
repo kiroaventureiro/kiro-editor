@@ -5,9 +5,10 @@
 ## Fluxo principal
 
 1. Importe um clipe: ele entra na montagem. Se não abrir, reconecte o original ou uma conversão equivalente de mesma duração. A edição fica no lugar.
-2. Escute a proposta do corte seco antes de aprovar. Se a análise não estiver disponível ou tiver dúvida, siga com a fala intacta. Cortes nas pontas ficam fora desse modo nesta fase, para o histórico permitir recuperar o que foi removido.
+2. Escute a proposta do corte seco antes de aprovar. O editor lê a faixa de áudio separada do vídeo no aparelho, inclusive em MOV ou MP4 que tenham uma faixa compatível. Se a análise não estiver disponível ou tiver dúvida, siga com a fala intacta. Cortes nas pontas ficam fora desse modo nesta fase, para o histórico permitir recuperar o que foi removido.
 3. Em **Meus projetos**, use **Baixar projeto com mídias** para guardar um arquivo editável `.kiroproj` (até 512 MB), além do vídeo final. Abra esse arquivo em outro navegador como uma cópia independente. O navegador ainda precisa aceitar os codecs das mídias. A opção só da edição em JSON continua válida e requer os originais.
-4. Em **Publicação**, verifique proporção, formato de saída e zona segura. A exportação é local e usa os codecs que o navegador oferece; WebM não deve ser apresentado como MP4.
+4. Na revisão, a imagem, o Play e as ações ficam no mesmo card. Em **Volume**, Baixo, Normal e Alto significam 60%, 100% e 140% do original na edição. Não mudam o volume geral do aparelho. Aplique Play para ouvir o nível escolhido.
+5. Em **Publicação**, verifique proporção, formato de saída e zona segura. A exportação é local e usa os codecs que o navegador oferece; WebM não deve ser apresentado como MP4.
 
 ## Critérios para considerar o fluxo pronto para o Renato
 
@@ -23,3 +24,6 @@
 3. **Legendas mais rápidas, sempre revisáveis**, sem esconder o original ou exigir ferramentas de edição avançadas.
 
 Contas, preços, cobrança e serviços de nuvem ficam para outra etapa. Não complicar a edição básica para antecipar essa estrutura.
+
+
+A extração de áudio usa [Mediabunny 1.66.5](https://www.npmjs.com/package/mediabunny/v/1.66.5), com [licença MPL-2.0 e fonte](../public/licenses/mediabunny-MPL-2.0.txt). Não há envio de mídia para servidor.

@@ -1,7 +1,7 @@
 /** End-to-end creator safety: review → approve → undo → portable copy. */
 import { chromium } from "playwright";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, stat, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -14,6 +14,20 @@ execFileSync("ffmpeg", [
   "-f", "lavfi", "-i", "aevalsrc=if(gte(t\\,1.5)*lte(t\\,4.5)\\,0\\,0.3*sin(2*PI*440*t)):s=48000:d=6",
   "-c:v", "libvpx-vp9", "-c:a", "libopus", "-shortest", clip,
 ]);
+// A valid QuickTime free atom makes the small, six-second MOV exceed the old
+// 48 MiB cutoff without wasting time encoding a massive video stream.
+const bigMov = join(dir, "video-grande.mov");
+execFileSync("ffmpeg", [
+  "-y", "-loglevel", "error", "-i", clip,
+  "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", bigMov,
+]);
+const boxLength = 53 * 1024 * 1024;
+const box = Buffer.alloc(8);
+box.writeUInt32BE(boxLength);
+box.write("free", 4);
+const bytes = (await stat(bigMov)).size;
+await appendFile(bigMov, box);
+await truncate(bigMov, bytes + boxLength);
 const address = "http://127.0.0.1:4175";
 const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "4175", "--strictPort"]);
 let browser;
@@ -29,14 +43,43 @@ try {
     ...(process.env.KIRO_BROWSER_PATH ? { executablePath: process.env.KIRO_BROWSER_PATH } : {}),
   });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, acceptDownloads: true });
+  await page.addInitScript(() => {
+    const gains = [];
+    globalThis.kiroTestGains = gains;
+    const nativeGain = AudioContext.prototype.createGain;
+    AudioContext.prototype.createGain = function (...args) {
+      const node = nativeGain.apply(this, args);
+      gains.push(node);
+      return node;
+    };
+  });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(address);
   const step = page.locator("section.wizard-card:not(.wizard-hidden)");
   await page.getByLabel("Importar mídia", { exact: true }).setInputFiles(clip);
-  await step.getByText(/1 silêncio/).waitFor();
+  await step.getByText(/1 pausa sugerida/).waitFor();
   await step.getByRole("button", { name: "Ver o vídeo", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Assistir ao vídeo" });
+  for (const [width, height] of [[390, 844], [320, 568], [844, 390]]) {
+    await page.setViewportSize({width, height});
+    await page.waitForFunction(({ portraitHeight }) => {
+      const card = document.querySelector(".review-card");
+      const stage = card?.querySelector(".preview-stage")?.getBoundingClientRect();
+      const video = card?.querySelector(".preview-native-wrap video")?.getBoundingClientRect();
+      const transport = card?.querySelector(".transport")?.getBoundingClientRect();
+      const actions = card?.querySelector(".review-overlay-actions")?.getBoundingClientRect();
+      const c = card?.getBoundingClientRect();
+      return c && stage && video && transport && actions &&
+        Math.abs(c.top + c.height / 2 - innerHeight / 2) < 3 &&
+        video.height > portraitHeight &&
+        transport.top >= stage.bottom - 2 && actions.top >= transport.bottom - 2 &&
+        (actions.bottom <= c.bottom + 1 || card.scrollHeight > card.clientHeight);
+    }, { portraitHeight: width < height ? height * .33 : 100 }, { timeout: 6000 });
+  }
+  await page.setViewportSize({width:390, height:844});
+  await mkdir("test-results", { recursive: true });
+  await page.screenshot({ path: "test-results/mobile-review.png" });
   await review.getByRole("button", { name: "Reproduzir montagem" }).click();
   await page.waitForFunction(() => document.querySelector(".review-overlay video")?.currentTime > .4);
   await review.getByRole("button", { name: "Aprovar e continuar" }).click();
@@ -65,6 +108,20 @@ try {
   assert.ok(restored.story.cutLog.every((c) => c.restored));
   const restoredLength = restored.story.episodes[0].scenes[0].beats.reduce((sum, b) => sum + b.clip.duration, 0);
   assert.ok(Math.abs(restoredLength - 6) < .1);
+
+  await step.getByRole("button", { name: "Continuar para Velocidade" }).click();
+  await step.getByRole("button", { name: "Continuar para Volume" }).click();
+  for (const [label, percent, gain] of [["Baixo", 60, .6], ["Normal", 100, 1], ["Alto", 140, 1.4]]) {
+    await step.getByRole("button", { name: label, exact: true }).click();
+    await step.getByRole("button", { name: "Ver o vídeo", exact: true }).click();
+    await review.getByText(`Volume do vídeo: ${percent}% do original`).waitFor();
+    await page.evaluate(() => globalThis.kiroTestGains.length = 0);
+    await review.getByRole("button", { name: "Reproduzir montagem" }).click();
+    await page.waitForFunction(g => globalThis.kiroTestGains.some(n => Math.abs(n.gain.value - g) < .015), gain, {timeout:6000});
+    await review.getByRole("button", { name: "Voltar", exact: true }).click();
+  }
+  await step.getByRole("button", { name: "Voltar para Velocidade" }).click();
+  await step.getByRole("button", { name: "Voltar para Corte seco" }).click();
   await step.getByRole("button", { name: "Voltar para Importação" }).click();
   await step.getByRole("button", { name: "Voltar para Início" }).click();
   await page.getByRole("button", { name: /Editar um projeto existente/ }).click();
@@ -85,8 +142,33 @@ try {
   await cleanPage.getByText("Cópia completa aberta com as mídias", { exact: false }).waitFor();
   assert.equal(await cleanPage.locator(".asset-card").count(), 1);
   assert.equal(await cleanPage.locator(".asset-card.missing").count(), 0);
+  await cleanPage.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "file"; input.id = "test-audio-source";
+    document.body.append(input);
+  });
+  await cleanPage.locator("#test-audio-source").setInputFiles(bigMov);
+  const extracted = await cleanPage.evaluate(async () => {
+    const media = document.querySelector("#test-audio-source").files[0];
+    const { extractDryCutAudio } = await import("/src/editor/drycut-audio.ts");
+    const { analyzeVideoAudio, proposeDryCutForBeat } = await import("/src/editor/drycut.ts");
+    const { data } = await extractDryCutAudio(media);
+    try {
+      const audio = await analyzeVideoAudio(media);
+      const p = proposeDryCutForBeat({ id: "test", clip: { duration: 6 } }, audio.energy, audio.windowSeconds);
+      return { original: media.size, audio: data.byteLength, cuts: p.silenceCount };
+    } catch (e) {
+      const supportsAAC = Boolean(document.createElement("audio").canPlayType('audio/mp4; codecs="mp4a.40.2"'));
+      if (supportsAAC) throw e;
+      return { original: media.size, audio: data.byteLength, decoderUnavailable: true };
+    }
+  });
+  assert.ok(extracted.original > 48 * 1024 * 1024);
+  assert.ok(extracted.audio < 512 * 1024);
+  if (!extracted.decoderUnavailable) assert.equal(extracted.cuts, 1);
+  console.log("MOV >48 MiB test:", extracted);
   assert.deepEqual(errors, []);
-  console.log("Corte ouvido e aprovado, desfazer preservado, cópia completa reaberta em um perfil novo.");
+  console.log("Revisão responsiva, ganhos 60/100/140%, corte aprovado/desfeito e backup validado.");
 } finally {
   await browser?.close();
   server.kill();

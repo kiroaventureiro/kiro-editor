@@ -76,6 +76,10 @@ export default function Preview({
   const [nativeActive, setNativeActive] = useState(false);
   const latest = useRef({ project, time, playing, onTime, onPlaying });
   latest.current = { project, time, playing, onTime, onPlaying };
+  const gesturePlayback = useRef<Composition | null>(null);
+  const playIntent = useRef(0);
+  const [audioError, setAudioError] = useState("");
+  const needsPlaybackGesture = () => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const [status, setStatus] = useState(""),
     [ready, setReady] = useState(false),
     // Falha de carregamento de mídia (com o arquivo e o motivo): a
@@ -141,6 +145,7 @@ export default function Preview({
     let cancelled = false;
     setReady(false);
     setLoadError(null);
+    setAudioError("");
     setStatus("Preparando prévia…");
     const next = new Composition(latest.current.project, canvas.current!);
     engine.current = next;
@@ -232,7 +237,9 @@ export default function Preview({
         };
         setNativeActive(!!native);
       }
-      if (state.playing) {
+      if (state.playing && needsPlaybackGesture() && gesturePlayback.current !== engine.current) {
+        state.onPlaying(false);
+      } else if (state.playing) {
         const duration = projectDuration(state.project);
         // O tempo vem do vídeo ativo (engine.videoTime): se o vídeo está
         // parado decodificando, os números param junto — antes, o relógio
@@ -303,20 +310,50 @@ export default function Preview({
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, [ready]);
+  // Desktop shortcuts remain available; on touch, start audio from Play.
   useEffect(() => {
-    if (!playing || !ready) return;
-    engine.current?.retryPlayback();
-    void engine.current?.enableAudio(true).catch((e: Error) => {
-      setStatus(e.message);
+    const next = engine.current;
+    if (!playing) {
+      gesturePlayback.current = null;
+      playIntent.current++;
+      return;
+    }
+    if (!ready || !next || gesturePlayback.current === next) return;
+    if (needsPlaybackGesture()) {
+      onPlaying(false);
+      return;
+    }
+    next.retryPlayback();
+    void next.enableAudio(true).catch((e: Error) => {
+      if (engine.current !== next) return;
+      setAudioError(e.message);
       onPlaying(false);
     });
   }, [playing, ready, onPlaying]);
   const toggle = () => {
-    if (playing) onPlaying(false);
-    else {
-      if (time >= duration) onTime(0);
-      onPlaying(true);
+    const next = engine.current;
+    const intent = ++playIntent.current;
+    if (playing) {
+      gesturePlayback.current = null;
+      next?.pause();
+      onPlaying(false);
+      return;
     }
+    if (!next || !ready) return;
+    const start = time >= duration ? 0 : time;
+    if (start !== time) onTime(start);
+    setAudioError("");
+    setStatus("");
+    gesturePlayback.current = next;
+    const activation = next.startPreview(start);
+    onPlaying(true);
+    void activation.catch((e: Error) => {
+      if (engine.current !== next || playIntent.current !== intent) return;
+      gesturePlayback.current = null;
+      next.pause();
+      setAudioError(e.message);
+      onPlaying(false);
+    });
   };
   const retryLoad = () => {
     setLoadError(null);
@@ -494,9 +531,9 @@ export default function Preview({
             </div>
           )}
         </div>
-        {(!duration || status) && (
+        {(!duration || audioError || status) && (
           <div className="preview-message">
-            <strong>{status || "Sua próxima história começa aqui"}</strong>
+            <strong>{audioError || status || "Sua próxima história começa aqui"}</strong>
             {!duration && (
               <span>Importe um vídeo — ele já entra na montagem.</span>
             )}

@@ -130,6 +130,7 @@ import {
   applySpeed,
   applyVolumeLevel,
   episodeDurationAfterSpeed,
+  VOLUME_LEVELS,
   type VolumeLevel,
 } from "./editor/ritmo";
 import { recordingFormat, renderVideo } from "./editor/engine";
@@ -1707,31 +1708,36 @@ export default function App() {
             aria-modal="true"
             aria-label="Assistir ao vídeo"
           >
-            <div className="review-overlay-video">
-              <Preview
-                {...previewProps}
-                project={
-                  review.draftStory
-                    ? applyStoryToProject(project, review.draftStory)
-                    : project
-                }
-              />
-            </div>
-            <div className="review-overlay-actions">
-              <button className="primary" onClick={confirmReview}>
-                Aprovar e continuar
-              </button>
-              {review.kind === "corte-seco" && (
-                <button className="review-secondary" onClick={skipDryCut}>
-                  Não cortar os silêncios
+            <div className="review-card">
+              <div className="review-overlay-video">
+                <Preview
+                  {...previewProps}
+                  project={
+                    review.draftStory
+                      ? applyStoryToProject(project, review.draftStory)
+                      : project
+                  }
+                />
+              </div>
+              <div className="review-overlay-actions">
+                {review.kind === "volume" && (
+                  <p className="review-volume">Volume do vídeo: {Math.round(VOLUME_LEVELS[episode?.volumeLevel ?? "normal"] * 100)}% do original</p>
+                )}
+                <button className="primary" onClick={confirmReview}>
+                  Aprovar e continuar
                 </button>
-              )}
-              <button
-                className="review-secondary"
-                onClick={() => setReview(null)}
-              >
-                Voltar
-              </button>
+                {review.kind === "corte-seco" && (
+                  <button className="review-secondary" onClick={skipDryCut}>
+                    Não cortar os silêncios
+                  </button>
+                )}
+                <button
+                  className="review-secondary"
+                  onClick={() => setReview(null)}
+                >
+                  Voltar
+                </button>
+              </div>
             </div>
           </div>
         )}
