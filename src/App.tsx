@@ -1188,6 +1188,7 @@ export default function App() {
     const proposal = dryCut?.proposal;
     if (!s || !proposal) return;
     const result = applyDryCut(s, proposal);
+    setNotice("");
     setTime(0);
     setPlaying(false);
     setReview({
@@ -1199,6 +1200,7 @@ export default function App() {
   const openReview = (
     kind: "velocidade" | "volume" | "cortes" | "legendas",
   ) => {
+    setNotice("");
     setTime(0);
     setPlaying(false);
     setReview({ kind, draftStory: null });
