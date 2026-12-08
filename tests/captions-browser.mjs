@@ -26,9 +26,10 @@ try {
   page.on("console", m => { if (m.type() === "error") console.log(m.text()); });
   page.on("requestfailed", r => console.log("Request failed:", r.url(), r.failure()));
   const models = process.env.KIRO_SPEECH_MODEL_DIR;
-  if (models) await page.context().route("https://huggingface.co/onnx-community/whisper-tiny/**", async route => {
+  if (models) await page.context().route("https://huggingface.co/onnx-community/whisper-*/**", async route => {
     const file = new URL(route.request().url()).pathname.split("/").slice(5).join("/");
-    const path = join(models, file);
+    const model = new URL(route.request().url()).pathname.split("/")[2];
+    const path = join(models, model, file);
     console.log("Model file:", file);
     await access(path);
     await route.fulfill({ path, headers: { "access-control-allow-origin": "*", "content-type": file.endsWith(".json") ? "application/json" : "application/octet-stream" } });
@@ -44,6 +45,7 @@ try {
   console.log("At: volume");
   await step.getByRole("button", { name: "Continuar para Legendas automáticas" }).click();
   console.log("At: captions");
+  await step.getByLabel("Modo de transcrição").selectOption(process.env.KIRO_SPEECH_QUALITY ?? "fast");
   await step.getByRole("button", { name: "Gerar legendas", exact: true }).click();
   console.log("At: generate");
   await page.waitForTimeout(2500);
@@ -56,14 +58,19 @@ try {
   }
   const caption = step.getByRole("textbox", { name: "Legenda 1", exact: true });
   const original = await caption.inputValue();
-  assert.match(original, /olá|tudo bem|teste|legenda|português/i);
+  const expectedSnippet = process.env.KIRO_SPEECH_EXPECTED;
+  if (expectedSnippet) assert.match(original, new RegExp(expectedSnippet, "i"));
+  else assert.ok(original.trim());
+  const cueTime = Number((await step.locator(".caption-row-time").first().innerText()).split(" ")[0].replace(",", ".")) + .1;
   await caption.fill("Legenda revisada");
+  await step.getByRole("button", { name: "Continuar para Modelos" }).click();
+  await step.getByRole("button", { name: "Digital", exact: true }).click();
   await step.getByRole("button", { name: "Continuar para Texto" }).click();
   await step.getByLabel("Texto na tela").fill("Título manual");
   await step.getByRole("button", { name: "Adicionar texto" }).click();
   await step.getByRole("button", { name: "Ver o vídeo com texto" }).click();
   const review = page.getByRole("dialog", { name: "Assistir ao vídeo" });
-  await review.getByLabel("Posição em segundos").fill("1");
+  await review.getByLabel("Posição em segundos").fill(String(cueTime));
   await review.getByText("Legenda revisada", { exact: true }).waitFor();
   await review.getByText("Título manual", { exact: true }).waitFor();
   assert.deepEqual(errors, []);

@@ -1,3 +1,4 @@
+import { letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
@@ -367,8 +368,15 @@ export default function Preview({
   // canvas — que desenhava a legenda — está escondido.
   const activeText = project.tracks.filter(t => !t.muted).flatMap(t => t.clips)
     .filter(c => c.type === "text" && activeAt(c, time));
-  const captionText = activeText.find(c => !c.id.startsWith("manual-overlay-"))?.text;
-  const manualText = activeText.find(c => c.id.startsWith("manual-overlay-"))?.text;
+  const captionClip = activeText.find(c => !c.id.startsWith("manual-overlay-"));
+  const manualClip = activeText.find(c => c.id.startsWith("manual-overlay-"));
+  const overlayText = (clip: Clip | undefined) => {
+    const style = letterStyle(clip?.letterStyle);
+    return <span style={style ? {
+      color: style.color, fontFamily: style.family, fontWeight: style.weight, backgroundColor: style.background,
+      textShadow: `0 2px 2px ${style.outline}, 0 0 4px ${style.outline}`,
+    } : undefined}>{clip?.text}</span>;
+  };
   return (
     <section className={`preview-wrap${minimal ? " preview-minimal" : ""}`}>
       {!minimal && (
@@ -456,11 +464,9 @@ export default function Preview({
             ref={nativeHost}
             data-testid="preview-video"
           />
-          {manualText && <div className="preview-native-caption preview-manual-text" aria-hidden="true">{manualText}</div>}
-          {captionText && (
-            <div className="preview-native-caption" aria-hidden="true">
-              {captionText}
-            </div>
+          {manualClip?.text && <div className="preview-native-caption preview-manual-text" aria-hidden="true">{overlayText(manualClip)}</div>}
+          {captionClip?.text && (
+            <div className="preview-native-caption" aria-hidden="true">{overlayText(captionClip)}</div>
           )}
           {safeZone && !minimal && (
             <div className="safe-zone" aria-hidden="true">

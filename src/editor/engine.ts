@@ -1,3 +1,4 @@
+import { letterStyle } from "./letterStyles";
 import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
 import { getMediaBlob } from "./storage";
@@ -414,16 +415,25 @@ export class Composition {
         ctx.scale(scale, scale);
         if (c.type === "text") {
           const size = ((c.fontSize ?? 6) * Math.min(w, h)) / 100;
-          ctx.font = `600 ${size}px system-ui, sans-serif`;
+          const style = letterStyle(c.letterStyle);
+          ctx.font = `${style?.weight ?? 600} ${size}px ${style?.family ?? "system-ui, sans-serif"}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = c.color ?? "#ffffff";
-          ctx.strokeStyle = "#000";
-          ctx.lineWidth = size * 0.12;
+          ctx.fillStyle = style?.color ?? c.color ?? "#ffffff";
+          ctx.strokeStyle = style?.outline ?? "#000";
+          ctx.lineWidth = size * (style?.outlineWidth ?? .12);
           ctx.lineJoin = "round";
           const lines = (c.text ?? c.name).split("\n");
           lines.forEach((line, i) => {
             const y = (i - (lines.length - 1) / 2) * size * 1.25;
+            const background = style?.background;
+            if (background) {
+              const box = Math.min(ctx.measureText(line).width + size * .65, w * .94);
+              const ink = ctx.fillStyle;
+              ctx.fillStyle = background;
+              ctx.fillRect(-box / 2, y - size * .56, box, size * 1.15);
+              ctx.fillStyle = ink;
+            }
             ctx.strokeText(line, 0, y, w * 0.9);
             ctx.fillText(line, 0, y, w * 0.9);
           });

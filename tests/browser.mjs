@@ -1,8 +1,8 @@
 /**
- * Teste e2e (estrutura v2, 2026-12-07): o assistente tem 7 passos —
- * Importação → Corte seco → Velocidade → Volume → Cortes → Legendas →
+ * Teste e2e: o assistente tem 8 passos —
+ * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Texto →
  * Publicação. A navegação usa os botões do rodapé de cada card
- * ("Continuar para …") e o atalho de teclado 6 para ir à Publicação; a
+ * ("Continuar para …") e o atalho de teclado 7 para ir à Publicação; a
  * exportação abre pelo botão "Exportar episódio" do passo Publicação.
  * A prévia monta UMA instância por vez: nos passos 1–5 o vídeo é visto
  * na REVISÃO em tela cheia (botão "Ver o vídeo": só o vídeo + os
@@ -139,6 +139,7 @@ try {
     .getByRole("button", { name: "Continuar para Legendas automáticas", exact: true })
     .click();
   // The optional legacy assembly tools are nested under Texto.
+  await page.getByRole("button", { name: "Continuar para Modelos", exact: true }).click();
   await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
   await page.getByText("Montagem avançada (opcional)", { exact: true }).click();
   // Cortes: a prévia vive na REVISÃO em tela cheia — "Ver o vídeo" abre
@@ -260,6 +261,7 @@ try {
   await page.screenshot({ path: `${output}/desktop.png` });
   // Legendas (passo 5): o SRT vive aqui — anexa a legenda ao beat que
   // cobre 0,5–1,5 s e cria o clipe de texto na timeline.
+  await page.getByRole("button", { name: "Voltar para Modelos", exact: true }).click();
   await page
     .getByRole("button", { name: "Voltar para Legendas automáticas", exact: true })
     .click();
@@ -269,12 +271,27 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".clip-text").length === 1,
   );
+  await page.getByRole("button", { name: "Continuar para Modelos", exact: true }).click();
+  const styles = page.getByRole("group", { name: "Estilos de legenda" });
+  assert.equal(await styles.getByRole("button").count(), 4);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await styles.getByRole("button", { name: "Digital", exact: true }).click();
+  assert.equal(await styles.getByRole("button", { name: "Digital", exact: true }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "Ver modelo no vídeo", exact: true }).click();
+  const captionSample = page.locator(".review-overlay .preview-native-caption span");
+  await captionSample.getByText("História KIRO").waitFor();
+  assert.equal(await captionSample.evaluate(e => getComputedStyle(e).color), "rgb(127, 255, 212)");
+  assert.match(await captionSample.evaluate(e => getComputedStyle(e).fontFamily), /monospace/i);
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
   await page.getByLabel("Texto na tela").fill("Título manual");
+  await page.getByLabel("Letra do texto").selectOption("editorial");
   await page.getByRole("button", { name: "Adicionar texto" }).click();
   await page.getByRole("button", { name: "Ver o vídeo com texto" }).click();
   await page.getByLabel("Posição em segundos").fill("1");
   await page.locator(".review-overlay .preview-manual-text").getByText("Título manual").waitFor();
+  assert.match(await page.locator(".review-overlay .preview-manual-text span").evaluate(e => getComputedStyle(e).fontFamily), /Georgia/i);
   await page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text)").getByText("História KIRO").waitFor();
   await page.getByRole("button", { name: "Aprovar e continuar" }).click();
   await page.locator('.wizard-shell[data-save-state="saved"]').waitFor();
@@ -287,7 +304,7 @@ try {
   assert.equal(await page.locator(".missing").count(), 0);
   assert.equal(await page.locator(".clip").count(), 6);
   console.log("Media persistence after reload passed");
-  // Atalho 6 vai direto à Publicação; a exportação abre pelo botão
+  // Atalho 7 vai direto à Publicação; a exportação abre pelo botão
   // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o
   // primeiro é o do corpo). Com erros no check, o primeiro clique só
   // arma "Exportar mesmo assim".
@@ -306,7 +323,7 @@ try {
       .getByRole("button", { name: "Gerar e baixar vídeo" })
       .waitFor();
   };
-  await page.keyboard.press("6");
+  await page.keyboard.press("7");
   await page
     .getByRole("button", { name: "Exportar episódio", exact: true })
     .first()
@@ -368,6 +385,14 @@ try {
       `Export color at ${time}: ${[...rgb]}`,
     );
   }
+  const captionPixels = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", "1", "-i", file, "-vf", "crop=720:112:0:985",
+    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+  ]);
+  let mint = 0;
+  for (let i = 0; i < captionPixels.length; i += 3)
+    if (captionPixels[i] < 175 && captionPixels[i + 1] > 170 && captionPixels[i + 2] > 155) mint++;
+  assert.ok(mint > 40, `Digital caption color in exported frame: ${mint} pixels`);
   const pcm = execFileSync("ffmpeg", [
     "-v",
     "error",
@@ -403,7 +428,7 @@ try {
   // actual downloaded file, not only in the review UI.
   await page.keyboard.press("3");
   await page.getByRole("button", { name: "150%", exact: true }).click();
-  await page.keyboard.press("6");
+  await page.keyboard.press("7");
   await openExport();
   const boostedEvent = page.waitForEvent("download", { timeout: 90000 });
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
@@ -440,7 +465,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 6; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 7; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(

@@ -40,6 +40,7 @@ export interface Clip {
   fadeIn?: number;
   fadeOut?: number;
   fontSize?: number;
+  letterStyle?: import("./letterStyles").LetterStyleId;
   color?: string;
   notes?: string;
 }

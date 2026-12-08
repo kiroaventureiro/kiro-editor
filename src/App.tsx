@@ -142,6 +142,8 @@ import { buildProjectBackup, openProjectBackup } from "./editor/backup";
 
 import { SpeechPanel, TextPanel, type SpeechState } from "./components/TimedTextPanels";
 import { captionBasis, captionCues, videoDuration } from "./editor/timedText";
+import { CaptionModels } from "./components/CaptionModels";
+import type { SpeechQuality } from "./editor/transcription";
 
 const dryCutBasis = (beat: Beat) => JSON.stringify([
   beat.id, beat.clip.assetId, beat.clip.duration, beat.clip.sourceIn, beat.clip.sourceOut,
@@ -159,19 +161,20 @@ const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[]
   { value: "21:9", label: "Ultrawide · 21:9" },
 ];
 
-/** Os 7 passos do assistente — um card por vez, sempre nesta ordem. */
+/** Os passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
   { id: "corte-seco", label: "Cortar silêncios" },
   { id: "velocidade", label: "Velocidade" },
   { id: "volume", label: "Volume" },
   { id: "legendas", label: "Legendas automáticas" },
+  { id: "modelos", label: "Modelos" },
   { id: "texto", label: "Texto" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
 
 function resumeKey(p: KiroProject) {
-  return `kiro-editor-step-v3:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
+  return `kiro-editor-step-v4:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
 }
 
 export default function App() {
@@ -798,7 +801,7 @@ export default function App() {
         );
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // No passo Cortes, as setas ↑↓ andam entre os beats.
-        if (screen === "wizard" && step === 5 && story) {
+        if (screen === "wizard" && step === 6 && story) {
           const beats = allBeats(story);
           const idx = beats.findIndex((b) => b.id === selectedBeatId);
           const next =
@@ -810,8 +813,8 @@ export default function App() {
             selectBeat(next.id);
           }
         }
-      } else if (e.key >= "1" && e.key <= "6") {
-        // Atalhos dos passos (1–6): Corte seco..Publicação.
+      } else if (e.key >= "1" && Number(e.key) < WIZARD_STEPS.length) {
+        // Atalhos dos passos (1–7): Corte seco..Publicação.
         e.preventDefault();
         goStep(Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
@@ -1039,9 +1042,13 @@ export default function App() {
     if (beats) {
       try {
         const saved = localStorage.getItem(resumeKey(withStory));
-        const legacy = saved === null ? localStorage.getItem(resumeKey(withStory).replace("-v3:", ":")) : null;
+        const v3 = saved === null ? localStorage.getItem(resumeKey(withStory).replace("-v4:", "-v3:")) : null;
+        const legacy = saved === null && v3 === null ? localStorage.getItem(resumeKey(withStory).replace("-v4:", ":")) : null;
         const previous = legacy === null ? Number.NaN : Number(legacy);
-        const n = saved !== null ? Number(saved) : previous === 5 ? 4 : previous;
+        const oldV3 = Number(v3);
+        const n = saved !== null ? Number(saved)
+          : v3 !== null ? oldV3 >= 5 ? oldV3 + 1 : oldV3
+            : previous === 5 ? 4 : previous === 6 ? 7 : previous;
         if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -1116,7 +1123,7 @@ export default function App() {
       setSpeechState({ status: "result", message: `${cues.length} legenda(s) importada(s). Confira na prévia.` });
     } catch (e) { setSpeechState({ status: "result", message: error(e) }); }
   };
-  const generateSpeechCaptions = async () => {
+  const generateSpeechCaptions = async (quality: SpeechQuality) => {
     if (captionJob.current) return;
     const snapshot = current.current;
     if (!snapshot.story) return;
@@ -1124,11 +1131,11 @@ export default function App() {
     const basis = captionBasis(ep);
     const controller = new AbortController();
     captionJob.current = controller;
-    setSpeechState({ status: "reading" });
+    setSpeechState({ status: "reading", quality });
     try {
       const { montageSpeech, recognizeSpeech } = await import("./editor/transcription");
       const pcm = await montageSpeech(snapshot, controller.signal);
-      const chunks = pcm ? await recognizeSpeech(pcm, controller.signal, status => setSpeechState({ status })) : [];
+      const chunks = pcm ? await recognizeSpeech(pcm, controller.signal, status => setSpeechState({ status, quality }), quality) : [];
       const live = current.current.story && activeEpisode(current.current.story);
       if (controller.signal.aborted || current.current.id !== snapshot.id || !live || live.id !== ep.id) return;
       if (captionBasis(live) !== basis) throw new Error("A montagem mudou. Gere as legendas novamente.");
@@ -1335,9 +1342,10 @@ export default function App() {
   /** Abrir a revisão em tela cheia do vídeo como está agora. */
   const openReview = (
     kind: "velocidade" | "volume" | "cortes" | "legendas",
+    at = 0,
   ) => {
     setNotice("");
-    setTime(0);
+    setTime(at);
     setPlaying(false);
     setReview({ kind, draftStory: null });
   };
@@ -1594,7 +1602,8 @@ export default function App() {
       else if (step === 2) openReview("velocidade");
       else if (step === 3) openReview("volume");
       else if (step === 4) openReview("legendas");
-      else if (step === 5) openReview("cortes");
+      else if (step === 5) openReview("legendas");
+      else if (step === 6) openReview("cortes");
     },
   };
   const timelineProps = {
@@ -1736,14 +1745,24 @@ export default function App() {
           {episode && <SpeechPanel key={episode.id} cues={episode.speechCaptions?.cues ?? []}
             stale={!!episode.speechCaptions && episode.speechCaptions.basis !== captionBasis(episode)}
             state={speechState} available={project.assets.some(a => a.type === "video") && Boolean(firstVideoBeat())}
-            onGenerate={() => void generateSpeechCaptions()} onCancel={cancelSpeech}
+            onGenerate={quality => void generateSpeechCaptions(quality)} onCancel={cancelSpeech}
             onChange={cues => episode.speechCaptions && updateEpisodeFields({ speechCaptions: { ...episode.speechCaptions, cues } })}
             onPreview={() => openReview("legendas")} onImport={file => void importCaptions(file)}
           />}
           {stepFooter(4)}
         </>
       );
-    if (i === 5)
+    if (i === 5) {
+      const firstCaption = project.tracks.filter(t => t.type === "text")
+        .flatMap(t => t.clips).find(c => c.type === "text" && !c.id.startsWith("manual-overlay-"));
+      return <>
+        {episode && <CaptionModels selected={episode.captionLetterStyle} hasCaptions={!!firstCaption}
+          onSelect={captionLetterStyle => updateEpisodeFields({ captionLetterStyle })}
+          onPreview={() => firstCaption && openReview("legendas", firstCaption.start + Math.min(.1, firstCaption.duration / 2))} />}
+        {stepFooter(5)}
+      </>;
+    }
+    if (i === 6)
       return (
         <>
           {episode && <TextPanel key={episode.id} cues={episode.manualText ?? []}
@@ -1759,7 +1778,7 @@ export default function App() {
               </details>
             </details>
           </TextPanel>}
-          {stepFooter(5)}
+          {stepFooter(6)}
         </>
       );
     // Publicação: check da história, capa, legenda e exportar. É o único
@@ -1775,12 +1794,12 @@ export default function App() {
         {story && (
           <SessionsPanel story={story} session="publicacao" {...panelProps} />
         )}
-        {stepFooter(6)}
+        {stepFooter(7)}
       </>
     );
   };
   const stepWidthClass = (i: number) => {
-    if (i === 6) return "wizard-card-xwide";
+    if (i === 7) return "wizard-card-xwide";
     if (i === 4) return "wizard-card-wide";
     return "";
   };
@@ -1825,7 +1844,7 @@ export default function App() {
             className={`wizard-card ${stepWidthClass(i)} ${
               screen === "wizard" && step === i ? "" : "wizard-hidden"
             }`}
-            aria-label={`Passo ${i + 1} de 7: ${meta.label}`}
+            aria-label={`Passo ${i + 1} de ${WIZARD_STEPS.length}: ${meta.label}`}
           >
             {stepBody(i)}
           </section>

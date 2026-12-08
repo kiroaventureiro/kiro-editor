@@ -1,7 +1,8 @@
 import type { Clip, KiroProject } from "./types";
 import type { Episode } from "./story";
+import { DEFAULT_LETTER_STYLE, type LetterStyleId } from "./letterStyles";
 
-export interface TimedText { id: string; start: number; end: number; text: string }
+export interface TimedText { id: string; start: number; end: number; text: string; letterStyle?: LetterStyleId }
 export interface SpeechCaptions { basis: string; cues: TimedText[]; kind: "auto" | "srt" }
 
 export function videoDuration(project: KiroProject): number {
@@ -30,7 +31,7 @@ export function captionCues(chunks: { timestamp: [number, number | null]; text: 
   return cues;
 }
 
-export function timedTextClip(cue: TimedText, manual: boolean): Clip | null {
+export function timedTextClip(cue: TimedText, manual: boolean, captionStyle?: LetterStyleId): Clip | null {
   if (!cue || typeof cue.id !== "string" || typeof cue.text !== "string" || !cue.text.trim() ||
       !Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0 || cue.end <= cue.start) return null;
   const text = cue.text.trim().slice(0, 400);
@@ -38,6 +39,7 @@ export function timedTextClip(cue: TimedText, manual: boolean): Clip | null {
   return {
     id: `${manual ? "manual-overlay-" : "speech-caption-"}${cue.id}`,
     type: "text", name: text.slice(0, 40), text: wrapped, start: cue.start, duration: cue.end - cue.start,
+    letterStyle: manual ? cue.letterStyle : captionStyle ?? DEFAULT_LETTER_STYLE,
     y: manual ? -30 : 31, fontSize: manual ? 6 : 5, color: manual ? "#ffffff" : "#ffe14d",
   };
 }

@@ -63,16 +63,18 @@ export async function montageSpeech(project: KiroProject, signal: AbortSignal): 
 }
 
 export type SpeechChunk = { timestamp: [number, number | null]; text: string };
+export type SpeechQuality = "fast" | "accurate";
+export type SpeechRequest = { pcm: Float32Array; quality: SpeechQuality };
 type WorkerResult = { status: "download" | "working" } |
   { status: "done"; chunks: SpeechChunk[] } | { status: "error"; stage: "download" | "working" };
 
-export function recognizeSpeech(pcm: Float32Array, signal: AbortSignal, progress: (status: "download" | "working") => void): Promise<SpeechChunk[]> {
+export function recognizeSpeech(pcm: Float32Array, signal: AbortSignal, progress: (status: "download" | "working") => void, quality: SpeechQuality = "fast"): Promise<SpeechChunk[]> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./transcription.worker.ts", import.meta.url), { type: "module" });
     const timer = setTimeout(() => {
       done(); reject(new Error("A transcrição demorou demais. Tente um trecho menor ou importe um SRT."));
-    }, 4 * 60 * 1000);
+    }, (quality === "accurate" ? 6 : 4) * 60 * 1000);
     const done = () => { clearTimeout(timer); worker.terminate(); signal.removeEventListener("abort", abort); };
     const abort = () => { done(); reject(signal.reason); };
     signal.addEventListener("abort", abort, { once: true });
@@ -87,6 +89,6 @@ export function recognizeSpeech(pcm: Float32Array, signal: AbortSignal, progress
       }
     };
     worker.onerror = () => { done(); reject(new Error("A transcrição local não abriu neste navegador.")); };
-    worker.postMessage(pcm, [pcm.buffer]);
+    worker.postMessage({ pcm, quality } satisfies SpeechRequest, [pcm.buffer]);
   });
 }

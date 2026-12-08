@@ -29,19 +29,19 @@ const css = readFileSync(
   "utf8",
 );
 
-test("assistente tem 7 passos: Importação → Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação", () => {
+test("assistente tem 8 passos: Modelos separa Legendas automáticas de Texto", () => {
   assert.match(
     appSrc,
-    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "legendas", label: "Legendas automáticas" \},\n  \{ id: "texto", label: "Texto" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
+    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "legendas", label: "Legendas automáticas" \},\n  \{ id: "modelos", label: "Modelos" \},\n  \{ id: "texto", label: "Texto" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
   );
   assert.ok(!appSrc.includes('"escrita"'), "o passo Escrita não existe mais");
-  assert.match(appSrc, /Passo \$\{i \+ 1\} de 7/);
+  assert.match(appSrc, /Passo \$\{i \+ 1\} de \$\{WIZARD_STEPS.length\}/);
 });
 
 test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — nenhuma automática", () => {
   assert.match(
     sessionsSrc,
-    /"corte-seco",\n  "velocidade",\n  "volume",\n  "legendas",\n  "texto",\n  "publicacao",/,
+    /"corte-seco",\n  "velocidade",\n  "volume",\n  "legendas",\n  "modelos",\n  "texto",\n  "publicacao",/,
   );
   assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true \}/);
   assert.ok(!sessionsSrc.includes('| "escrita"'), "a sessão Escrita não existe mais no modelo");

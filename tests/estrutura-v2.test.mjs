@@ -284,6 +284,7 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "velocidade",
     "volume",
     "legendas",
+    "modelos",
     "texto",
     "publicacao",
   ]);
@@ -643,6 +644,8 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
     "aprovar o volume avança para Legendas automáticas",
   );
   assert.ok(q(scope, 'input[aria-label="Importar legendas SRT"]'));
+  await clickVisibleButton(scope, /Continuar para Modelos/, "Continuar para Modelos");
+  await waitFor(() => /Modelos/.test(visibleStep(scope)), "Modelos é um passo separado");
   await clickVisibleButton(scope, /Continuar para Texto/, "Continuar para Texto");
   await waitFor(() => /Texto/.test(visibleStep(scope)), "Texto é um passo separado");
   assert.ok(q(scope, 'textarea[placeholder="Ex.: Episódio novo!"]'));
