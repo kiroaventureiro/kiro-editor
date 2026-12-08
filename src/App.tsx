@@ -1778,7 +1778,6 @@ export default function App() {
               <FolderOpen size={16} />
               Abrir cópia do projeto
               <input
-                aria-label="Abrir arquivo de projeto"
                 hidden
                 type="file"
                 accept=".kiroproj,.json"
