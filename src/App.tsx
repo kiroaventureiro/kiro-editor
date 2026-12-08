@@ -740,7 +740,7 @@ export default function App() {
           setPlaying(false);
           if (review) {
             setReview(null);
-            if (manualCut) setTime(manualCut.offset);
+            if (manualCut) setTime(manualCut.resumeAt);
           } else setManualCut(null);
         }
         return;
@@ -1123,6 +1123,8 @@ export default function App() {
     story: Story;
     beat: Beat;
     offset: number;
+    resumeAt: number;
+    adding: boolean;
     start: number | null;
     ranges: SilenceCut[];
     error?: string;
@@ -1264,10 +1266,10 @@ export default function App() {
     setTime(offset);
     setPlaying(false);
     setNotice("");
-    setManualCut({ story: s, beat, offset, start: null, ranges: [] });
+    setManualCut({ story: s, beat, offset, resumeAt: offset, adding: true, start: null, ranges: [] });
   };
   const markManualCut = (end: boolean) => {
-    if (!manualCut) return;
+    if (!manualCut?.adding) return;
     setPlaying(false);
     const mark = Math.round((time - manualCut.offset) * 100) / 100;
     if (!end) {
@@ -1278,7 +1280,7 @@ export default function App() {
     const ranges = [...manualCut.ranges, { start: manualCut.start, end: mark }].sort((a, b) => a.start - b.start);
     try {
       proposeManualDryCut(manualCut.beat, ranges);
-      setManualCut({ ...manualCut, ranges, start: null, error: undefined });
+      setManualCut({ ...manualCut, ranges, adding: false, start: null, error: undefined });
     } catch (e) {
       setManualCut({ ...manualCut, error: e instanceof Error ? e.message : "Não consegui marcar o trecho." });
     }
@@ -1291,6 +1293,7 @@ export default function App() {
       const proposal = proposeManualDryCut(manualCut.beat, manualCut.ranges);
       if (!reviewSilenceCuts(manualCut.story, proposal))
         throw new Error("Não consegui montar a prévia. Nada foi alterado.");
+      setManualCut({ ...manualCut, resumeAt: time });
     } catch (e) {
       setManualCut({ ...manualCut, error: e instanceof Error ? e.message : "Nada foi alterado." });
     }
@@ -1847,14 +1850,20 @@ export default function App() {
                   onClick={() => {
                     setReview(null);
                     setPlaying(false);
-                    if (manualCut) setTime(manualCut.offset);
+                    if (manualCut) setTime(manualCut.resumeAt);
                   }}
                 >
-                  Voltar
+                  {manualCut ? "Voltar para os cortes" : "Voltar"}
                 </button>
               </div> : manualCut && (
                 <div className="review-overlay-actions manual-cut">
-                  <p className="panel-tip">Arraste a barra ou reproduza o vídeo para localizar a pausa. Depois marque o início e o fim.</p>
+                  <p className="panel-tip">
+                    {!manualCut.adding
+                      ? "Adicione outro trecho ou revise todos juntos."
+                      : manualCut.start === null
+                        ? "Arraste a barra até o início do trecho e toque em Marcar início."
+                        : "Vá até o fim do trecho e toque em Marcar fim e adicionar."}
+                  </p>
                   <input
                     className="manual-cut-scrub"
                     type="range"
@@ -1869,12 +1878,24 @@ export default function App() {
                     }}
                   />
                   <div className="manual-cut-marks">
-                    <button onClick={() => markManualCut(false)}>Marcar início</button>
-                    <button disabled={manualCut.start === null} onClick={() => markManualCut(true)}>Marcar fim</button>
-                    {manualCut.start !== null && <button onClick={() => setManualCut({ ...manualCut, start: null, error: undefined })}>Limpar início</button>}
+                    {!manualCut.adding ? (
+                      <button className="manual-cut-add" onClick={() => setManualCut({ ...manualCut, adding: true, error: undefined })}>
+                        + Adicionar outro corte
+                      </button>
+                    ) : manualCut.start === null ? (
+                      <button onClick={() => markManualCut(false)}>Marcar início</button>
+                    ) : (
+                      <button onClick={() => markManualCut(true)}>Marcar fim e adicionar</button>
+                    )}
+                    {manualCut.adding && (manualCut.start !== null || manualCut.ranges.length > 0) && (
+                      <button onClick={() => setManualCut({
+                        ...manualCut, adding: manualCut.ranges.length === 0, start: null, error: undefined,
+                      })}>Cancelar marcação</button>
+                    )}
                   </div>
-                  <p className="review-volume" aria-live="polite">
-                    {manualCut.start === null ? "Nenhum início pendente." : `Início marcado: ${cutTime(manualCut.start)}`}
+                  <p className="manual-cut-summary" role="status">
+                    {manualCut.ranges.length === 1 ? "1 corte na lista" : `${manualCut.ranges.length} cortes na lista`}
+                    {manualCut.start !== null && ` · Início: ${cutTime(manualCut.start)}`}
                   </p>
                   {manualCut.error && <p className="panel-tip" role="alert">{manualCut.error}</p>}
                   {manualCut.ranges.length > 0 && (
@@ -1883,14 +1904,17 @@ export default function App() {
                         <li key={range.start}>
                           <span>{cutTime(range.start)} a {cutTime(range.end)}</span>
                           <button aria-label={`Remover marcação ${index + 1}`} onClick={() => setManualCut({
-                            ...manualCut, ranges: manualCut.ranges.filter((_, i) => i !== index), error: undefined,
+                            ...manualCut,
+                            ranges: manualCut.ranges.filter((_, i) => i !== index),
+                            adding: manualCut.adding || manualCut.ranges.length === 1,
+                            error: undefined,
                           })}>Remover</button>
                         </li>
                       ))}
                     </ul>
                   )}
                   <button className="primary" disabled={!manualCut.ranges.length || manualCut.start !== null} onClick={reviewManualCut}>
-                    Ver o corte manual
+                    {manualCut.ranges.length === 1 ? "Revisar 1 corte" : `Revisar ${manualCut.ranges.length} cortes`}
                   </button>
                   <button className="review-secondary" onClick={() => { setPlaying(false); setManualCut(null); }}>Voltar</button>
                 </div>

@@ -1475,3 +1475,6 @@ body {
 .manual-cut .panel-tip { margin: 0; }
 
 .manual-cut-scrub { width: 100%; min-height: 24px; margin: 0; accent-color: var(--accent); }
+
+.manual-cut .manual-cut-add { border-color: var(--accent); font-weight: 700; }
+.manual-cut-summary { margin: 0; color: var(--muted); font-size: 13px; }
