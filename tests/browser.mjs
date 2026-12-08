@@ -494,7 +494,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 7; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 8; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -517,6 +517,7 @@ try {
           "100% keeps the original video gain",
           "150% export measures roughly 1.5× the 100% waveform",
           "SRT captions in Legendas step (step 5)",
+          "Suave caption fade in preview and in encoded frames, with saved selection",
           "scrub across three scenes in Cortes review overlay (native video)",
           "continuous playback",
           "mute video track in timeline",
