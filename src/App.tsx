@@ -32,7 +32,7 @@
  * prévia visível não carregava o .mov HEVC) — ela só monta no passo
  * ativo, ou na revisão em tela cheia. A navegação do teste usa os
  * botões do rodapé de cada card ("Continuar para …") e o atalho de
- * teclado 7 para ir à Publicação; a exportação abre pelo botão
+ * teclado 8 para ir à Publicação; a exportação abre pelo botão
  * "Exportar episódio" do passo Publicação.
  */
 import {
@@ -142,6 +142,7 @@ import { buildProjectBackup, openProjectBackup } from "./editor/backup";
 
 import { SpeechPanel, TextPanel, type SpeechState } from "./components/TimedTextPanels";
 import { captionBasis, captionCues, videoDuration } from "./editor/timedText";
+import { CaptionEffects } from "./components/CaptionEffects";
 import { CaptionModels } from "./components/CaptionModels";
 import type { SpeechQuality } from "./editor/transcription";
 
@@ -169,12 +170,13 @@ const WIZARD_STEPS = [
   { id: "volume", label: "Volume" },
   { id: "legendas", label: "Legendas automáticas" },
   { id: "modelos", label: "Modelos" },
+  { id: "efeitos", label: "Efeitos de legenda" },
   { id: "texto", label: "Texto" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
 
 function resumeKey(p: KiroProject) {
-  return `kiro-editor-step-v4:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
+  return `kiro-editor-step-v5:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
 }
 
 export default function App() {
@@ -263,7 +265,7 @@ export default function App() {
   const stepKey = resumeKey(project);
   useEffect(() => {
     if (!loaded || screen !== "wizard") return;
-    try { localStorage.setItem(stepKey, String(step)); } catch { /* Storage can be unavailable. */ }
+    try { localStorage.setItem(stepKey, WIZARD_STEPS[step].id); } catch { /* Storage can be unavailable. */ }
   }, [loaded, screen, step, stepKey]);
   const storyErrors = story
     ? checkStory(story).filter((i) => i.level === "erro").length
@@ -801,7 +803,7 @@ export default function App() {
         );
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // No passo Cortes, as setas ↑↓ andam entre os beats.
-        if (screen === "wizard" && step === 6 && story) {
+        if (screen === "wizard" && step === 7 && story) {
           const beats = allBeats(story);
           const idx = beats.findIndex((b) => b.id === selectedBeatId);
           const next =
@@ -814,7 +816,7 @@ export default function App() {
           }
         }
       } else if (e.key >= "1" && Number(e.key) < WIZARD_STEPS.length) {
-        // Atalhos dos passos (1–7): Corte seco..Publicação.
+        // Atalhos dos passos (1–8): Corte seco..Publicação.
         e.preventDefault();
         goStep(Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
@@ -1042,13 +1044,16 @@ export default function App() {
     if (beats) {
       try {
         const saved = localStorage.getItem(resumeKey(withStory));
-        const v3 = saved === null ? localStorage.getItem(resumeKey(withStory).replace("-v4:", "-v3:")) : null;
-        const legacy = saved === null && v3 === null ? localStorage.getItem(resumeKey(withStory).replace("-v4:", ":")) : null;
+        const v4 = saved === null ? localStorage.getItem(resumeKey(withStory).replace("-v5:", "-v4:")) : null;
+        const v3 = saved === null && v4 === null ? localStorage.getItem(resumeKey(withStory).replace("-v5:", "-v3:")) : null;
+        const legacy = saved === null && v4 === null && v3 === null ? localStorage.getItem(resumeKey(withStory).replace("-v5:", ":")) : null;
         const previous = legacy === null ? Number.NaN : Number(legacy);
         const oldV3 = Number(v3);
-        const n = saved !== null ? Number(saved)
-          : v3 !== null ? oldV3 >= 5 ? oldV3 + 1 : oldV3
-            : previous === 5 ? 4 : previous === 6 ? 7 : previous;
+        const oldV4 = Number(v4);
+        const n = saved !== null ? WIZARD_STEPS.findIndex(s => s.id === saved)
+          : v4 !== null ? oldV4 >= 6 ? oldV4 + 1 : oldV4
+            : v3 !== null ? oldV3 >= 5 ? oldV3 + 2 : oldV3
+              : previous === 5 ? 4 : previous === 6 ? 8 : previous;
         if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -1547,6 +1552,13 @@ export default function App() {
       });
     },
   };
+  const firstCaption = useMemo(() => project.tracks.filter(t => t.type === "text" && !t.muted)
+    .flatMap(t => t.clips).filter(c => c.type === "text" && !c.id.startsWith("manual-overlay-"))
+    .reduce<Clip | undefined>((first, c) => !first || c.start < first.start ? c : first, undefined), [project.tracks]);
+  // A short lead-in lets the creator see the entrance after pressing Play.
+  const previewCaptionEffect = () => {
+    if (firstCaption) openReview("legendas", Math.max(0, firstCaption.start - .35));
+  };
   const panelProps = {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
@@ -1603,7 +1615,8 @@ export default function App() {
       else if (step === 3) openReview("volume");
       else if (step === 4) openReview("legendas");
       else if (step === 5) openReview("legendas");
-      else if (step === 6) openReview("cortes");
+      else if (step === 6) previewCaptionEffect();
+      else if (step === 7) openReview("cortes");
     },
   };
   const timelineProps = {
@@ -1753,8 +1766,6 @@ export default function App() {
         </>
       );
     if (i === 5) {
-      const firstCaption = project.tracks.filter(t => t.type === "text")
-        .flatMap(t => t.clips).find(c => c.type === "text" && !c.id.startsWith("manual-overlay-"));
       return <>
         {episode && <CaptionModels selected={episode.captionLetterStyle} hasCaptions={!!firstCaption}
           onSelect={captionLetterStyle => updateEpisodeFields({ captionLetterStyle })}
@@ -1762,7 +1773,12 @@ export default function App() {
         {stepFooter(5)}
       </>;
     }
-    if (i === 6)
+    if (i === 6) return <>
+      {episode && <CaptionEffects selected={episode.captionEffect} hasCaptions={!!firstCaption}
+        onSelect={captionEffect => updateEpisodeFields({ captionEffect })} onPreview={previewCaptionEffect} />}
+      {stepFooter(6)}
+    </>;
+    if (i === 7)
       return (
         <>
           {episode && <TextPanel key={episode.id} cues={episode.manualText ?? []}
@@ -1778,7 +1794,7 @@ export default function App() {
               </details>
             </details>
           </TextPanel>}
-          {stepFooter(6)}
+          {stepFooter(7)}
         </>
       );
     // Publicação: check da história, capa, legenda e exportar. É o único
@@ -1794,12 +1810,12 @@ export default function App() {
         {story && (
           <SessionsPanel story={story} session="publicacao" {...panelProps} />
         )}
-        {stepFooter(7)}
+        {stepFooter(8)}
       </>
     );
   };
   const stepWidthClass = (i: number) => {
-    if (i === 7) return "wizard-card-xwide";
+    if (i === 8) return "wizard-card-xwide";
     if (i === 4) return "wizard-card-wide";
     return "";
   };

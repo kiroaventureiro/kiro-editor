@@ -1,8 +1,8 @@
 /**
  * Teste e2e: o assistente tem 8 passos —
- * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Texto →
+ * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
  * Publicação. A navegação usa os botões do rodapé de cada card
- * ("Continuar para …") e o atalho de teclado 7 para ir à Publicação; a
+ * ("Continuar para …") e o atalho de teclado 8 para ir à Publicação; a
  * exportação abre pelo botão "Exportar episódio" do passo Publicação.
  * A prévia monta UMA instância por vez: nos passos 1–5 o vídeo é visto
  * na REVISÃO em tela cheia (botão "Ver o vídeo": só o vídeo + os
@@ -140,6 +140,7 @@ try {
     .click();
   // The optional legacy assembly tools are nested under Texto.
   await page.getByRole("button", { name: "Continuar para Modelos", exact: true }).click();
+  await page.getByRole("button", { name: "Continuar para Efeitos de legenda", exact: true }).click();
   await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
   await page.getByText("Montagem avançada (opcional)", { exact: true }).click();
   // Cortes: a prévia vive na REVISÃO em tela cheia — "Ver o vídeo" abre
@@ -261,6 +262,7 @@ try {
   await page.screenshot({ path: `${output}/desktop.png` });
   // Legendas (passo 5): o SRT vive aqui — anexa a legenda ao beat que
   // cobre 0,5–1,5 s e cria o clipe de texto na timeline.
+  await page.getByRole("button", { name: "Voltar para Efeitos de legenda", exact: true }).click();
   await page.getByRole("button", { name: "Voltar para Modelos", exact: true }).click();
   await page
     .getByRole("button", { name: "Voltar para Legendas automáticas", exact: true })
@@ -283,6 +285,24 @@ try {
   assert.equal(await captionSample.evaluate(e => getComputedStyle(e).color), "rgb(127, 255, 212)");
   assert.match(await captionSample.evaluate(e => getComputedStyle(e).fontFamily), /monospace/i);
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  await page.getByRole("button", { name: "Continuar para Efeitos de legenda", exact: true }).click();
+  const effects = page.getByRole("group", { name: "Movimento da legenda" });
+  assert.equal(await effects.getByRole("button").count(), 4);
+  assert.equal(await effects.getByRole("button", { name: "Sem efeito", exact: true }).getAttribute("aria-pressed"), "true");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await effects.getByRole("button", { name: "Suave", exact: true }).click();
+  await page.getByRole("button", { name: "Ver efeito no vídeo" }).click();
+  const caption = page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text)");
+  const seekCaption = async (seconds) => {
+    await page.getByLabel("Posição em segundos").fill(String(seconds));
+    await page.getByLabel("Posição em segundos").press("Enter");
+    await caption.getByText("História KIRO").waitFor();
+    return await caption.evaluate(e => Number(getComputedStyle(e).opacity));
+  };
+  assert((await seekCaption(.55)) < .2, "caption visibly fades in at the cue boundary");
+  assert.equal(await seekCaption(1), 1);
+  assert((await seekCaption(1.45)) < .2, "caption visibly fades out before the end");
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
   await page.getByLabel("Texto na tela").fill("Título manual");
@@ -304,7 +324,7 @@ try {
   assert.equal(await page.locator(".missing").count(), 0);
   assert.equal(await page.locator(".clip").count(), 6);
   console.log("Media persistence after reload passed");
-  // Atalho 7 vai direto à Publicação; a exportação abre pelo botão
+  // Atalho 8 vai direto à Publicação; a exportação abre pelo botão
   // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o
   // primeiro é o do corpo). Com erros no check, o primeiro clique só
   // arma "Exportar mesmo assim".
@@ -323,7 +343,7 @@ try {
       .getByRole("button", { name: "Gerar e baixar vídeo" })
       .waitFor();
   };
-  await page.keyboard.press("7");
+  await page.keyboard.press("8");
   await page
     .getByRole("button", { name: "Exportar episódio", exact: true })
     .first()
@@ -385,14 +405,21 @@ try {
       `Export color at ${time}: ${[...rgb]}`,
     );
   }
-  const captionPixels = execFileSync("ffmpeg", [
-    "-v", "error", "-ss", "1", "-i", file, "-vf", "crop=720:112:0:985",
+  const countMint = (at) => {
+    const captionPixels = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", String(at), "-i", file, "-vf", "crop=720:112:0:985",
     "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
   ]);
-  let mint = 0;
-  for (let i = 0; i < captionPixels.length; i += 3)
-    if (captionPixels[i] < 175 && captionPixels[i + 1] > 170 && captionPixels[i + 2] > 155) mint++;
-  assert.ok(mint > 40, `Digital caption color in exported frame: ${mint} pixels`);
+    let mint = 0;
+    for (let i = 0; i < captionPixels.length; i += 3)
+      if (captionPixels[i] < 175 && captionPixels[i + 1] > 170 && captionPixels[i + 2] > 155) mint++;
+    return mint;
+  };
+  const midpoint = countMint(1);
+  assert.ok(midpoint > 40, `Digital caption color in exported frame: ${midpoint} pixels`);
+  assert.ok(countMint(.55) < midpoint / 10);
+  assert.ok(countMint(1.43) < midpoint / 10);
+  console.log("Suave preview and encoded in/out frames verified");
   const pcm = execFileSync("ffmpeg", [
     "-v",
     "error",
@@ -428,7 +455,9 @@ try {
   // actual downloaded file, not only in the review UI.
   await page.keyboard.press("3");
   await page.getByRole("button", { name: "150%", exact: true }).click();
-  await page.keyboard.press("7");
+  await page.keyboard.press("6");
+  assert.equal(await effects.getByRole("button", { name: "Suave", exact: true }).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("8");
   await openExport();
   const boostedEvent = page.waitForEvent("download", { timeout: 90000 });
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();

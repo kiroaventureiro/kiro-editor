@@ -12,13 +12,14 @@ export type SessionId =
   | "cortes"
   | "legendas"
   | "modelos"
+  | "efeitos"
   | "texto"
   | "publicacao";
 
 export interface SessionMeta {
   id: SessionId;
   label: string;
-  /** Tecla de atalho (1–7). */
+  /** Tecla de atalho (1–8). */
   shortcut: string;
   available: boolean;
 }
@@ -29,6 +30,7 @@ export const SESSION_ORDER: SessionId[] = [
   "volume",
   "legendas",
   "modelos",
+  "efeitos",
   "texto",
   "publicacao",
 ];
@@ -40,8 +42,9 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
   cortes: { id: "cortes", label: "Montagem avançada", shortcut: "", available: true },
   legendas: { id: "legendas", label: "Legendas automáticas", shortcut: "4", available: true },
   modelos: { id: "modelos", label: "Modelos", shortcut: "5", available: true },
-  texto: { id: "texto", label: "Texto", shortcut: "6", available: true },
-  publicacao: { id: "publicacao", label: "Publicação", shortcut: "7", available: true },
+  efeitos: { id: "efeitos", label: "Efeitos de legenda", shortcut: "6", available: true },
+  texto: { id: "texto", label: "Texto", shortcut: "7", available: true },
+  publicacao: { id: "publicacao", label: "Publicação", shortcut: "8", available: true },
 };
 
 export type SessionStatus = "feita" | "em andamento" | "aviso";
@@ -63,6 +66,7 @@ export function sessionStatus(story: Story, session: SessionId): SessionStatus {
     return episode?.volumeLevel !== undefined ? "feita" : "em andamento";
   }
   if (session === "modelos") return episode?.captionLetterStyle ? "feita" : "em andamento";
+  if (session === "efeitos") return episode?.captionEffect ? "feita" : "em andamento";
   if (session === "texto") return episode?.manualText?.length ? "feita" : "em andamento";
   if (session === "legendas") {
     if (episode?.speechCaptions?.cues.length) return "feita";

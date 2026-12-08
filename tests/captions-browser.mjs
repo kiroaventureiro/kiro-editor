@@ -65,6 +65,7 @@ try {
   await caption.fill("Legenda revisada");
   await step.getByRole("button", { name: "Continuar para Modelos" }).click();
   await step.getByRole("button", { name: "Digital", exact: true }).click();
+  await step.getByRole("button", { name: "Continuar para Efeitos de legenda" }).click();
   await step.getByRole("button", { name: "Continuar para Texto" }).click();
   await step.getByLabel("Texto na tela").fill("Título manual");
   await step.getByRole("button", { name: "Adicionar texto" }).click();

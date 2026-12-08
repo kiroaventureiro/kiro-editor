@@ -1,4 +1,5 @@
 import type { Clip, KiroProject } from "./types";
+import type { CaptionEffectId } from "./captionEffects";
 import type { Episode } from "./story";
 import { DEFAULT_LETTER_STYLE, type LetterStyleId } from "./letterStyles";
 
@@ -31,7 +32,7 @@ export function captionCues(chunks: { timestamp: [number, number | null]; text: 
   return cues;
 }
 
-export function timedTextClip(cue: TimedText, manual: boolean, captionStyle?: LetterStyleId): Clip | null {
+export function timedTextClip(cue: TimedText, manual: boolean, captionStyle?: LetterStyleId, effect?: CaptionEffectId): Clip | null {
   if (!cue || typeof cue.id !== "string" || typeof cue.text !== "string" || !cue.text.trim() ||
       !Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0 || cue.end <= cue.start) return null;
   const text = cue.text.trim().slice(0, 400);
@@ -39,6 +40,7 @@ export function timedTextClip(cue: TimedText, manual: boolean, captionStyle?: Le
   return {
     id: `${manual ? "manual-overlay-" : "speech-caption-"}${cue.id}`,
     type: "text", name: text.slice(0, 40), text: wrapped, start: cue.start, duration: cue.end - cue.start,
+    captionEffect: manual ? undefined : effect,
     letterStyle: manual ? cue.letterStyle : captionStyle ?? DEFAULT_LETTER_STYLE,
     y: manual ? -30 : 31, fontSize: manual ? 6 : 5, color: manual ? "#ffffff" : "#ffe14d",
   };

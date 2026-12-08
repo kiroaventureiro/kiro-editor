@@ -1,3 +1,4 @@
+import { captionFrame } from "./captionEffects";
 import { letterStyle } from "./letterStyles";
 import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
@@ -415,6 +416,12 @@ export class Composition {
         ctx.scale(scale, scale);
         if (c.type === "text") {
           const size = ((c.fontSize ?? 6) * Math.min(w, h)) / 100;
+          if (c.captionEffect && c.captionEffect !== "none") {
+            const frame = captionFrame(c.captionEffect, time - c.start, c.duration);
+            ctx.globalAlpha *= frame.alpha;
+            ctx.translate(0, frame.offsetEm * size);
+            ctx.scale(frame.scale, frame.scale);
+          }
           const style = letterStyle(c.letterStyle);
           ctx.font = `${style?.weight ?? 600} ${size}px ${style?.family ?? "system-ui, sans-serif"}`;
           ctx.textAlign = "center";

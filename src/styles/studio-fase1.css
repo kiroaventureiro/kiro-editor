@@ -1518,3 +1518,13 @@ body {
   min-width: 0; width: 100%; border-radius: 10px; padding: 7px; border: 1px solid var(--glass-border);
   background: var(--glass-input); color: var(--ink); font-size: 16px;
 }
+
+.caption-effect-grid button { min-height: 98px; }
+.caption-effect-grid button svg { color: var(--accent); margin-inline: 3px; }
+.caption-effect-grid button > span {
+  display: block;
+  padding: 2px 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+}

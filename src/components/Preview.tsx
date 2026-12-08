@@ -1,3 +1,4 @@
+import { captionFrame } from "../editor/captionEffects";
 import { letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -369,6 +370,9 @@ export default function Preview({
   const activeText = project.tracks.filter(t => !t.muted).flatMap(t => t.clips)
     .filter(c => c.type === "text" && activeAt(c, time));
   const captionClip = activeText.find(c => !c.id.startsWith("manual-overlay-"));
+  const motion = captionClip?.captionEffect && captionClip.captionEffect !== "none"
+    ? captionFrame(captionClip.captionEffect, time - captionClip.start, captionClip.duration)
+    : undefined;
   const manualClip = activeText.find(c => c.id.startsWith("manual-overlay-"));
   const overlayText = (clip: Clip | undefined) => {
     const style = letterStyle(clip?.letterStyle);
@@ -466,7 +470,10 @@ export default function Preview({
           />
           {manualClip?.text && <div className="preview-native-caption preview-manual-text" aria-hidden="true">{overlayText(manualClip)}</div>}
           {captionClip?.text && (
-            <div className="preview-native-caption" aria-hidden="true">{overlayText(captionClip)}</div>
+            <div className="preview-native-caption" aria-hidden="true"
+              style={motion ? { opacity: motion.alpha, transform: `translateY(${motion.offsetEm}em) scale(${motion.scale})` } : undefined}>
+              {overlayText(captionClip)}
+            </div>
           )}
           {safeZone && !minimal && (
             <div className="safe-zone" aria-hidden="true">

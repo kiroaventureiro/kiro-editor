@@ -25,6 +25,7 @@
 import type { Clip, KiroProject, Track, TrackType } from "./types";
 import type { VolumeLevel } from "./ritmo";
 import { captionBasis, timedTextClip, type SpeechCaptions, type TimedText } from "./timedText";
+import type { CaptionEffectId } from "./captionEffects";
 import { DEFAULT_LETTER_STYLE, type LetterStyleId } from "./letterStyles";
 
 export type BeatKind =
@@ -113,6 +114,7 @@ export interface Episode {
   volumeLevel?: VolumeLevel;
   speechCaptions?: SpeechCaptions;
   captionLetterStyle?: LetterStyleId;
+  captionEffect?: CaptionEffectId;
   manualText?: TimedText[];
   dryCut?: {
     applied: boolean;
@@ -348,6 +350,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
           y: 34,
           fontSize: 5,
           letterStyle: episode.captionLetterStyle ?? DEFAULT_LETTER_STYLE,
+          captionEffect: episode.captionEffect,
           color: "#ffe14d",
         });
       }
@@ -357,7 +360,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
   for (const [cues, manual] of [[currentCaptions?.cues, false], [episode.manualText, true]] as const) {
     if (!Array.isArray(cues)) continue;
     for (const cue of cues) {
-      const clip = timedTextClip(cue, manual, episode.captionLetterStyle);
+      const clip = timedTextClip(cue, manual, episode.captionLetterStyle, episode.captionEffect);
       if (!clip || clip.start >= videoEnd) continue;
       trackFor("text", "Textos").clips.push({ ...clip, duration: Math.min(clip.duration, videoEnd - clip.start) });
     }
