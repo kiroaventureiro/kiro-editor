@@ -25,6 +25,7 @@
 import type { Clip, KiroProject, Track, TrackType } from "./types";
 import type { VolumeLevel } from "./ritmo";
 import { captionBasis, timedTextClip, type SpeechCaptions, type TimedText } from "./timedText";
+import { overlayY, type OverlayPosition } from "./overlayPosition";
 import type { CaptionEffectId } from "./captionEffects";
 import { DEFAULT_LETTER_STYLE, type LetterStyleId } from "./letterStyles";
 
@@ -115,6 +116,7 @@ export interface Episode {
   speechCaptions?: SpeechCaptions;
   captionLetterStyle?: LetterStyleId;
   captionEffect?: CaptionEffectId;
+  captionPosition?: OverlayPosition;
   manualText?: TimedText[];
   dryCut?: {
     applied: boolean;
@@ -347,7 +349,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
           start: captionStart,
           duration: caption.duration ?? clip.duration,
           text: caption.text,
-          y: 34,
+          y: episode.captionPosition ? overlayY(episode.captionPosition, false) : 34,
           fontSize: 5,
           letterStyle: episode.captionLetterStyle ?? DEFAULT_LETTER_STYLE,
           captionEffect: episode.captionEffect,
@@ -360,7 +362,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
   for (const [cues, manual] of [[currentCaptions?.cues, false], [episode.manualText, true]] as const) {
     if (!Array.isArray(cues)) continue;
     for (const cue of cues) {
-      const clip = timedTextClip(cue, manual, episode.captionLetterStyle, episode.captionEffect);
+      const clip = timedTextClip(cue, manual, episode.captionLetterStyle, episode.captionEffect, episode.captionPosition);
       if (!clip || clip.start >= videoEnd) continue;
       trackFor("text", "Textos").clips.push({ ...clip, duration: Math.min(clip.duration, videoEnd - clip.start) });
     }

@@ -468,13 +468,14 @@ export default function Preview({
             ref={nativeHost}
             data-testid="preview-video"
           />
-          {manualClip?.text && <div className="preview-native-caption preview-manual-text" aria-hidden="true">{overlayText(manualClip)}</div>}
           {captionClip?.text && (
             <div className="preview-native-caption" aria-hidden="true"
-              style={motion ? { opacity: motion.alpha, transform: `translateY(${motion.offsetEm}em) scale(${motion.scale})` } : undefined}>
+              style={{ top: `${50 + (captionClip.y ?? 31)}%`, opacity: motion?.alpha,
+                transform: motion ? `translateY(-50%) translateY(${motion.offsetEm}em) scale(${motion.scale})` : undefined }}>
               {overlayText(captionClip)}
             </div>
           )}
+          {manualClip?.text && <div className="preview-native-caption preview-manual-text" aria-hidden="true" style={{ top: `${50 + (manualClip.y ?? -30)}%` }}>{overlayText(manualClip)}</div>}
           {safeZone && !minimal && (
             <div className="safe-zone" aria-hidden="true">
               <span>Zona segura — aqui nada é coberto pelos botões do app</span>

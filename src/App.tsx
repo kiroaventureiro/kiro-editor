@@ -8,32 +8,18 @@
  * mínima — só o logo, uma linha curta e UM botão para começar a edição;
  * os projetos existentes ficam num link discreto.
  *
- * Passos (7): 0 Importação → 1 Corte seco → 2 Velocidade → 3 Volume →
- * 4 Cortes → 5 Legendas → 6 Publicação. A Importação é só a zona de
- * importação — o vídeo importado já entra na montagem como primeiro
- * beat, sem precisar selecionar nada. O corte seco mostra a PROPOSTA
- * antes de aplicar: o sistema corta por trás e apresenta SÓ o vídeo,
- * em tela cheia, para a pessoa assistir e aprovar (ou não cortar).
+ * Importação → Cortar silêncios → Velocidade → Volume → Legendas automáticas
+ * → Modelos → Efeitos → Texto → Posição na tela → Publicação.
+ * O vídeo importado já entra na montagem. Os cortes sugeridos são
+ * apresentados em tela cheia para ouvir e aprovar antes de salvar.
  * A regra da prévia vale para todos os cards: a prévia é só o vídeo +
  * os controles de reprodução (play, voltar, tempo) — e o vídeo tem que
  * carregar e tocar; uma prévia que não carrega é bug, não estado válido
  * (se não carregar, a prévia diz por quê e o que fazer).
  *
- * A história continua sendo a fonte da verdade (Fase 0): importar e
- * adicionar mídia cria beats; dividir, duplicar e excluir clipes na
- * timeline escrevem de volta nos beats.
- *
- * Compatibilidade com o teste e2e (tests/browser.mjs): a MediaLibrary e
- * a Timeline ficam montadas no DOM em TODOS os passos (dentro dos cards
- * de Importação e de Cortes, ocultas fora deles) — o teste conta
- * `.asset-card` e `.clip` depois do reload, na landing. A PRÉVIA é uma
- * instância só por vez (correção 2026-12-07: três instâncias montadas
- * ao mesmo tempo disputavam o decodificador de hardware do iPhone e a
- * prévia visível não carregava o .mov HEVC) — ela só monta no passo
- * ativo, ou na revisão em tela cheia. A navegação do teste usa os
- * botões do rodapé de cada card ("Continuar para …") e o atalho de
- * teclado 8 para ir à Publicação; a exportação abre pelo botão
- * "Exportar episódio" do passo Publicação.
+ * A história continua sendo a fonte da edição. A timeline é gerada
+ * internamente, sem um painel de trilhas. Só uma prévia monta por vez
+ * para não disputar o decodificador no celular.
  */
 import {
   Download,
@@ -51,7 +37,7 @@ import {
 } from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
-import Timeline from "./components/Timeline";
+import { OverlayPositions } from "./components/OverlayPositions";
 import SessionsPanel, {
   type DryCutPanelState,
   type ExportSummary,
@@ -80,8 +66,6 @@ import {
   splitBeat,
   updateBeatClip,
   updateEpisode,
-  validateClipEdit,
-  writeBackClip,
   type Beat,
   type Episode,
   type Scene,
@@ -101,7 +85,6 @@ import {
   projectDuration,
   removeClips,
   split,
-  trim,
 } from "./editor/operations";
 import {
   cleanProject,
@@ -172,6 +155,7 @@ const WIZARD_STEPS = [
   { id: "modelos", label: "Modelos" },
   { id: "efeitos", label: "Efeitos de legenda" },
   { id: "texto", label: "Texto" },
+  { id: "posicao", label: "Posição na tela" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
 
@@ -216,7 +200,6 @@ export default function App() {
     ),
     [selectedBeatId, setSelectedBeatId] = useState<string | null>(null),
     [exportSummary, setExportSummary] = useState<ExportSummary | null>(null);
-  const [targetTrack, setTargetTrack] = useState("video-1");
   // Estrutura v2 — corte seco: a análise roda por trás (o card mostra
   // só a pílula "Trabalhando…"), a proposta é mostrada antes de aplicar
   // e o vídeo cortado é apresentado em tela cheia para aprovar.
@@ -450,21 +433,6 @@ export default function App() {
   };
   const begin = () => dispatch({ type: "begin" }),
     end = () => dispatch({ type: "end" });
-  const select = (c: Clip, multiple = false) => {
-    setSelected((ids) =>
-      multiple
-        ? ids.includes(c.id)
-          ? ids.filter((id) => id !== c.id)
-          : [...ids, c.id]
-        : [c.id],
-    );
-    if (!multiple) {
-      setTime(c.start);
-      const s = current.current.story;
-      const found = s ? findBeatByClip(s, c.id) : undefined;
-      setSelectedBeatId(found ? found.beat.id : null);
-    }
-  };
   /**
    * Fase 1 — ajuste do clipe escreve de volta no beat (transformação,
    * volume, velocidade, fades). A legenda é derivada do beat: editar o
@@ -646,43 +614,6 @@ export default function App() {
     edit((p) => applyStoryToProject(p, result.story));
     selectBeat(result.beatId);
   };
-  /**
-   * Ajuste na timeline escreve de volta no beat (regra: só dentro dos
-   * limites do beat). Mover o clipe é reordenar a história e não é
-   * permitido pela timeline; aparar respeita a cauda da palavra.
-   * Sem história (projeto 0.5 sem migrar), vale o comportamento antigo.
-   */
-  const onTimelineMove = (id: string, n: number, edge?: "start" | "end") => {
-    const p = current.current;
-    const clip = p.tracks
-      .flatMap((t) => t.clips)
-      .find((c) => c.id === id);
-    if (!clip) return;
-    const next = edge ? trim(clip, edge, n, p) : { ...clip, start: n };
-    if (!p.story) {
-      edit((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) =>
-          t.locked
-            ? t
-            : {
-                ...t,
-                clips: t.clips.map((c) => (c.id === id ? next : c)),
-              },
-        ),
-      }));
-      return;
-    }
-    const validation = validateClipEdit(p.story, id, next, clip);
-    if (!validation.ok) {
-      setNotice(validation.reason);
-      return;
-    }
-    edit((prev) => {
-      const story = prev.story ?? migrateLegacyProject(prev);
-      return applyStoryToProject(prev, writeBackClip(story, id, next));
-    });
-  };
   const manualSave = async () => {
     try {
       await enqueueSave(current.current);
@@ -801,22 +732,8 @@ export default function App() {
             projectDuration(project),
           ),
         );
-      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        // No passo Cortes, as setas ↑↓ andam entre os beats.
-        if (screen === "wizard" && step === 7 && story) {
-          const beats = allBeats(story);
-          const idx = beats.findIndex((b) => b.id === selectedBeatId);
-          const next =
-            e.key === "ArrowDown"
-              ? beats[Math.min(beats.length - 1, idx + 1)]
-              : beats[Math.max(0, idx - 1)];
-          if (next) {
-            e.preventDefault();
-            selectBeat(next.id);
-          }
-        }
       } else if (e.key >= "1" && Number(e.key) < WIZARD_STEPS.length) {
-        // Atalhos dos passos (1–8): Corte seco..Publicação.
+        // Atalhos dos passos (1–9): Corte seco..Publicação.
         e.preventDefault();
         goStep(Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
@@ -1051,9 +968,9 @@ export default function App() {
         const oldV3 = Number(v3);
         const oldV4 = Number(v4);
         const n = saved !== null ? WIZARD_STEPS.findIndex(s => s.id === saved)
-          : v4 !== null ? oldV4 >= 6 ? oldV4 + 1 : oldV4
-            : v3 !== null ? oldV3 >= 5 ? oldV3 + 2 : oldV3
-              : previous === 5 ? 4 : previous === 6 ? 8 : previous;
+          : v4 !== null ? oldV4 === 7 ? 9 : oldV4 >= 6 ? oldV4 + 1 : oldV4
+            : v3 !== null ? oldV3 === 6 ? 9 : oldV3 >= 5 ? oldV3 + 2 : oldV3
+              : previous === 5 ? 4 : previous === 6 ? 9 : previous;
         if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -1559,6 +1476,10 @@ export default function App() {
   const previewCaptionEffect = () => {
     if (firstCaption) openReview("legendas", Math.max(0, firstCaption.start - .35));
   };
+  const reviewPosition = (textId?: string) => {
+    const clip = textId ? project.tracks.flatMap(t => t.clips).find(c => c.id === `manual-overlay-${textId}`) : firstCaption;
+    if (clip) openReview("legendas", clip.start + Math.min(.25, clip.duration / 2));
+  };
   const panelProps = {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
@@ -1616,53 +1537,6 @@ export default function App() {
       else if (step === 4) openReview("legendas");
       else if (step === 5) openReview("legendas");
       else if (step === 6) previewCaptionEffect();
-      else if (step === 7) openReview("cortes");
-    },
-  };
-  const timelineProps = {
-    project,
-    selected,
-    time,
-    onSeek: setTime,
-    onSelect: select,
-    onMove: onTimelineMove,
-    onBegin: begin,
-    onEnd: end,
-    onSplit: divide,
-    onDelete: remove,
-    onDuplicate: duplicate,
-    onUndo: () => historyStep("undo"),
-    onRedo: () => historyStep("redo"),
-    canUndo: !!history.past.length,
-    canRedo: !!history.future.length,
-    onTrack: (id: string, patch: Partial<{ name: string; locked: boolean }>) =>
-      edit((p) => ({
-        ...p,
-        tracks: p.tracks.map((t) =>
-          t.id === id ? { ...t, ...patch } : t,
-        ),
-      })),
-    onAddTrack: (type: "video" | "audio") => {
-      if (current.current.story) {
-        setNotice(
-          "As trilhas são geradas pela história — importe um vídeo, que ele já entra na montagem como um beat.",
-        );
-        return;
-      }
-      const id = crypto.randomUUID();
-      edit((p) => ({
-        ...p,
-        tracks: [
-          ...p.tracks,
-          {
-            id,
-            name: `${type === "audio" ? "Áudio" : "Camada"} ${p.tracks.length + 1}`,
-            type,
-            clips: [],
-          },
-        ],
-      }));
-      setTargetTrack(id);
     },
   };
   const stepFooter = (i: number) => (
@@ -1688,9 +1562,7 @@ export default function App() {
   /**
    * O conteúdo de cada passo (7 passos, estrutura v2 2026-12-07). Todos
    * os cards ficam montados no DOM (o ativo visível, os demais ocultos):
-   * a MediaLibrary (Importação) e a Timeline (Cortes) precisam existir
-   * sempre — o teste e2e conta `.asset-card` e `.clip` depois do reload,
-   * na landing. A PRÉVIA é uma instância só por vez — ela só monta no
+   * a biblioteca permanece carregada durante o fluxo. A PRÉVIA só monta no
    * passo ativo (Publicação) ou na revisão em tela cheia (o overlay):
    * três instâncias montadas ao mesmo tempo disputavam o decodificador
    * do iPhone e a prévia visível não carregava o .mov HEVC.
@@ -1784,19 +1656,20 @@ export default function App() {
           {episode && <TextPanel key={episode.id} cues={episode.manualText ?? []}
             duration={videoDuration(project)}
             onChange={manualText => updateEpisodeFields({ manualText })}
-            onPreview={() => openReview("cortes")}>
-            <details className="timeline-details">
-              <summary>Montagem avançada (opcional)</summary>
-              {story && <SessionsPanel story={story} session="cortes" {...panelProps} />}
-              <details className="timeline-details">
-                <summary>Ver timeline</summary>
-                <Timeline {...timelineProps} />
-              </details>
-            </details>
-          </TextPanel>}
+            onPreview={() => reviewPosition(episode.manualText?.[0]?.id)} />}
           {stepFooter(7)}
         </>
       );
+    if (i === 8) return <>
+      {episode && <OverlayPositions key={episode.id} captions={!!firstCaption}
+        texts={episode.manualText ?? []} captionPosition={episode.captionPosition}
+        onCaptionChange={captionPosition => updateEpisodeFields({ captionPosition })}
+        onTextChange={(id, position) => updateEpisodeFields({
+          manualText: episode.manualText?.map(c => c.id === id ? { ...c, position } : c),
+        })}
+        onPreview={reviewPosition} />}
+      {stepFooter(8)}
+    </>;
     // Publicação: check da história, capa, legenda e exportar. É o único
     // passo com a prévia dentro do card (para escolher a capa vendo o
     // quadro) — e só monta quando este é o passo ativo.
@@ -1810,12 +1683,12 @@ export default function App() {
         {story && (
           <SessionsPanel story={story} session="publicacao" {...panelProps} />
         )}
-        {stepFooter(8)}
+        {stepFooter(9)}
       </>
     );
   };
   const stepWidthClass = (i: number) => {
-    if (i === 8) return "wizard-card-xwide";
+    if (i === 9) return "wizard-card-xwide";
     if (i === 4) return "wizard-card-wide";
     return "";
   };

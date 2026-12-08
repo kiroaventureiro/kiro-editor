@@ -1,23 +1,14 @@
 /**
- * Teste e2e: o assistente tem 8 passos —
+ * Teste e2e: o assistente tem 10 passos —
  * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
- * Publicação. A navegação usa os botões do rodapé de cada card
- * ("Continuar para …") e o atalho de teclado 8 para ir à Publicação; a
+ * Posição na tela → Publicação. A navegação usa os botões do rodapé de cada card
+ * ("Continuar para …") e o atalho de teclado 9 para ir à Publicação; a
  * exportação abre pelo botão "Exportar episódio" do passo Publicação.
- * A prévia monta UMA instância por vez: nos passos 1–5 o vídeo é visto
+ * A prévia monta UMA instância por vez: nos cards de edição o vídeo é visto
  * na REVISÃO em tela cheia (botão "Ver o vídeo": só o vídeo + os
  * controles + aprovar); no passo Publicação ela monta dentro do card.
- * O mudo mora na Timeline (card de Cortes, dentro de "Ver timeline") e
- * o SRT no passo Legendas (passo 5).
- *
- * Correção 2026-12-06 (teste do Renato no celular): importar JÁ joga
- * o vídeo na montagem e o fluxo segue sozinho para Corte seco — não há
- * mais botão "+" por arquivo; e a prévia é NATIVA (o <video> toca por
- * hardware), então a amostra de cor lê o vídeo, não o canvas.
- *
- * Corte seco no e2e: os clipes de teste são tons senoidais constantes
- * (sem silêncio nenhum) — a análise propõe 0 cortes e o teste segue
- * por "Não cortar os silêncios".
+ * A reprodução contínua e o posicionamento de legendas e textos são
+ * verificados no vídeo e no arquivo exportado, sem painel de timeline.
  */
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
@@ -138,20 +129,11 @@ try {
   await page
     .getByRole("button", { name: "Continuar para Legendas automáticas", exact: true })
     .click();
-  // The optional legacy assembly tools are nested under Texto.
-  await page.getByRole("button", { name: "Continuar para Modelos", exact: true }).click();
-  await page.getByRole("button", { name: "Continuar para Efeitos de legenda", exact: true }).click();
-  await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
-  await page.getByText("Montagem avançada (opcional)", { exact: true }).click();
-  // Cortes: a prévia vive na REVISÃO em tela cheia — "Ver o vídeo" abre
-  // o overlay (só o vídeo + os controles + aprovar). O card visível é o
-  // de Cortes; os outros cards (ocultos) também têm "Ver o vídeo".
-  const visibleCard = page.locator(
-    "section.wizard-card:not(.wizard-hidden)",
-  );
-  await visibleCard
-    .getByRole("button", { name: "Ver o vídeo", exact: true })
-    .click();
+  await page.getByLabel("Importar legendas SRT").setInputFiles(`${output}/legendas.srt`);
+  await page.getByLabel("Legenda 1", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Montagem avançada (opcional)", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Ver timeline", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Ver o vídeo com legendas", exact: true }).click();
   await page.locator(".review-overlay").waitFor();
   await page
     .getByRole("button", { name: "Reproduzir montagem", exact: true })
@@ -241,38 +223,7 @@ try {
     .click();
   await page.locator(".review-overlay").waitFor({ state: "detached" });
   await page.getByLabel("Posição em segundos").waitFor({ state: "detached" });
-  // O mudo mora na Timeline, recolhida em "Ver timeline" no card de Cortes.
-  await page.getByText("Ver timeline", { exact: true }).click();
-  await page.getByRole("button", { name: "Silenciar Vídeo principal", exact: true }).click();
-  await page.waitForTimeout(150);
-  // Reabre a revisão para conferir: mutar não pode esconder a imagem.
-  await visibleCard
-    .getByRole("button", { name: "Ver o vídeo", exact: true })
-    .click();
-  await page.locator(".review-overlay").waitFor();
-  await page.getByLabel("Posição em segundos").fill("0.5");
-  await page.getByLabel("Posição em segundos").press("Enter");
-  await page.waitForTimeout(800);
-  assert((await pixel())[0] > 200, "Muting video must not hide the picture");
-  await page
-    .getByRole("button", { name: "Voltar", exact: true })
-    .click();
-  await page.locator(".review-overlay").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Ativar Vídeo principal", exact: true }).click();
   await page.screenshot({ path: `${output}/desktop.png` });
-  // Legendas (passo 5): o SRT vive aqui — anexa a legenda ao beat que
-  // cobre 0,5–1,5 s e cria o clipe de texto na timeline.
-  await page.getByRole("button", { name: "Voltar para Efeitos de legenda", exact: true }).click();
-  await page.getByRole("button", { name: "Voltar para Modelos", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Voltar para Legendas automáticas", exact: true })
-    .click();
-  await page
-    .getByLabel("Importar legendas SRT")
-    .setInputFiles(`${output}/legendas.srt`);
-  await page.waitForFunction(
-    () => document.querySelectorAll(".clip-text").length === 1,
-  );
   await page.getByRole("button", { name: "Continuar para Modelos", exact: true }).click();
   const styles = page.getByRole("group", { name: "Estilos de legenda" });
   assert.equal(await styles.getByRole("button").count(), 4);
@@ -343,6 +294,28 @@ try {
   assert.match(await page.locator(".review-overlay .preview-manual-text span").evaluate(e => getComputedStyle(e).fontFamily), /Georgia/i);
   await page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text)").getByText("História KIRO").waitFor();
   await page.getByRole("button", { name: "Aprovar e continuar" }).click();
+  const captionPosition = page.getByRole("group", { name: "Posição das legendas" });
+  const textPosition = page.getByRole("group", { name: "Posição do texto manual" });
+  assert.equal(await captionPosition.getByRole("button", { name: "Embaixo" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await textPosition.getByRole("button", { name: "Em cima" }).getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await captionPosition.getByRole("button", { name: "Em cima" }).click();
+  await textPosition.getByRole("button", { name: "No meio" }).click();
+  await page.screenshot({ path: `${output}/mobile-positions.png` });
+  await page.getByRole("button", { name: "Ver posição da legenda" }).click();
+  await caption.getByText("História KIRO").waitFor();
+  assert.equal(await caption.evaluate(e => e.style.top), "20%");
+  const manualOverlay = page.locator(".review-overlay .preview-manual-text");
+  await manualOverlay.getByText("Título manual").waitFor();
+  assert.equal(await manualOverlay.evaluate(e => e.style.top), "50%");
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  await page.getByRole("button", { name: "Voltar para Texto" }).click();
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await page.getByLabel("Texto na tela").fill("Título revisado");
+  await page.getByRole("button", { name: "Salvar texto" }).click();
+  await page.getByRole("button", { name: "Continuar para Posição na tela" }).click();
+  assert.equal(await textPosition.getByRole("button", { name: "No meio" }).getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator('.wizard-shell[data-save-state="saved"]').waitFor();
   await page.reload();
   // Projeto com conteúdo abre na landing mínima.
@@ -351,9 +324,9 @@ try {
     .waitFor();
   assert.equal(await page.locator(".asset-card").count(), 4);
   assert.equal(await page.locator(".missing").count(), 0);
-  assert.equal(await page.locator(".clip").count(), 6);
+  assert.equal(await page.locator(".clip").count(), 0, "timeline is absent");
   console.log("Media persistence after reload passed");
-  // Atalho 8 vai direto à Publicação; a exportação abre pelo botão
+  // Atalho 9 vai direto à Publicação; a exportação abre pelo botão
   // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o
   // primeiro é o do corpo). Com erros no check, o primeiro clique só
   // arma "Exportar mesmo assim".
@@ -373,6 +346,9 @@ try {
       .waitFor();
   };
   await page.keyboard.press("8");
+  assert.equal(await captionPosition.getByRole("button", { name: "Em cima" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await textPosition.getByRole("button", { name: "No meio" }).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("9");
   await page
     .getByRole("button", { name: "Exportar episódio", exact: true })
     .first()
@@ -434,9 +410,9 @@ try {
       `Export color at ${time}: ${[...rgb]}`,
     );
   }
-  const countInk = (at, isInk) => {
+  const countInk = (at, isInk, y = 200) => {
     const captionPixels = execFileSync("ffmpeg", [
-    "-v", "error", "-ss", String(at), "-i", file, "-vf", "crop=720:112:0:985",
+    "-v", "error", "-ss", String(at), "-i", file, "-vf", `crop=720:112:0:${y}`,
     "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
   ]);
     let mint = 0;
@@ -448,6 +424,8 @@ try {
   const cyan = (r, g, b) => r < 155 && g > 170 && b > 175;
   const lilac = (r, g, b) => r > 150 && b > 200 && b > r + 23 && b > g + 35;
   const middle = countInk(1, cyan);
+  assert.ok(countInk(1, cyan, 985) < middle / 10, "caption no longer appears at the bottom");
+  assert.ok(countInk(1, (r,g,b) => r > 220 && g > 205 && b > 185, 584) > 40, "manual title renders in the middle");
   const paletteCounts = [countInk(.79, pink), middle, countInk(1.29, lilac)];
   assert.ok(paletteCounts.every(n => n > 40), `Neon palette encoded across the phrase: ${paletteCounts}`);
   assert.ok(countInk(.55, pink) < paletteCounts[0] / 10);
@@ -490,7 +468,7 @@ try {
   await page.getByRole("button", { name: "150%", exact: true }).click();
   await page.keyboard.press("6");
   assert.equal(await effects.getByRole("button", { name: "Suave", exact: true }).getAttribute("aria-pressed"), "true");
-  await page.keyboard.press("8");
+  await page.keyboard.press("9");
   await openExport();
   const boostedEvent = page.waitForEvent("download", { timeout: 90000 });
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
@@ -527,7 +505,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 8; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 9; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -554,7 +532,7 @@ try {
           "effect labels fit within their mobile buttons from 320px to 430px",
           "scrub across three scenes in Cortes review overlay (native video)",
           "continuous playback",
-          "mute video track in timeline",
+          "independent caption and title positions in mobile preview and export, timeline absent",
           "persistent media after reload",
           "720p video export",
           "all scenes in export",

@@ -287,6 +287,7 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "modelos",
     "efeitos",
     "texto",
+    "posicao",
     "publicacao",
   ]);
   assert.equal(sessions.sessionStatus(oneBeatStory(), "corte-seco"), "em andamento");
@@ -561,7 +562,7 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   // O vídeo entrou na montagem e o fluxo seguiu sozinho para Corte seco.
   await waitFor(
     () =>
-      qa(scope, ".clip").length === 1 && /Cortar silêncios/.test(visibleStep(scope)),
+      qa(scope, ".asset-card").some(c => /em uso em 1 clipe/.test(c.textContent ?? "")) && /Cortar silêncios/.test(visibleStep(scope)),
     "vídeo na montagem + passo Corte seco",
   );
   assert.match(visibleStep(scope), /Cortar silêncios/);
@@ -651,6 +652,8 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   await clickVisibleButton(scope, /Continuar para Texto/, "Continuar para Texto");
   await waitFor(() => /Texto/.test(visibleStep(scope)), "Texto é um passo separado");
   assert.ok(q(scope, 'textarea[placeholder="Ex.: Episódio novo!"]'));
+  await clickVisibleButton(scope, /Continuar para Posição na tela/, "Continuar para Posição na tela");
+  assert.equal(qa(scope, ".timeline").length, 0);
   await clickVisibleButton(scope, /Continuar para Publicação/, "Continuar para Publicação");
   await waitFor(
     () => /Publicação/.test(visibleStep(scope)),

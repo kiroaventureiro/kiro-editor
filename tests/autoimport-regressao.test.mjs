@@ -264,20 +264,18 @@ test("importar vídeo entra na montagem e o fluxo vai para Corte seco (projeto n
   await importVideo(scope, "video-novo.mov");
   await waitFor(
     () =>
-      qa(scope, ".clip").length === 1 && /Cortar silêncios/.test(visibleStep(scope)),
+      qa(scope, ".asset-card").some(c => /em uso em 1 clipe/.test(c.textContent ?? "")) && /Cortar silêncios/.test(visibleStep(scope)),
     "vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 1, "o vídeo aparece na biblioteca");
-  assert.equal(qa(scope, ".clip").length, 1, "o vídeo entrou na montagem como clipe");
+  assert.match(q(scope, ".asset-card").textContent, /em uso em 1 clipe/, "o vídeo entrou na montagem");
   assert.match(visibleStep(scope), /Cortar silêncios/, "o fluxo seguiu sozinho para Corte seco");
   assert.match(
     q(scope, ".notice span")?.textContent ?? "",
     /já na montagem/,
     "o aviso confirma que o vídeo entrou na montagem",
   );
-  // A montagem tem duração: o vídeo está editável, não é um card vazio.
-  // (A duração aparece no clipe da timeline, "22.4 s"; a prévia, que
-  // mostrava "22,40 s", não monta mais neste passo — só na revisão.)
+  // A duração aparece no card de Velocidade.
   assert.match(scope.textContent, /22[,.]4 s/, "a montagem tem 22,4 s de vídeo");
 });
 
@@ -300,21 +298,17 @@ test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async
     "novo episódio criado",
   );
   // Episódio novo e vazio: a montagem NÃO pode mostrar o clipe do episódio anterior.
-  assert.equal(
-    qa(scope, ".clip").length,
-    0,
-    "episódio novo começa com a montagem vazia",
-  );
+  assert.ok(!qa(scope, ".asset-card").some(c => /em uso/.test(c.textContent ?? "")),
+    "episódio novo começa com a montagem vazia");
   await importVideo(scope, "video-segundo.mov");
   await waitFor(
     () =>
       qa(scope, ".asset-card").length === 2 &&
-      qa(scope, ".clip").length === 1 &&
+      qa(scope, ".asset-card").some(c => /em uso em 1 clipe/.test(c.textContent ?? "")) &&
       /Cortar silêncios/.test(visibleStep(scope)),
     "segundo vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 2, "dois vídeos na biblioteca");
-  assert.equal(qa(scope, ".clip").length, 1, "só o vídeo do episódio ativo na montagem");
   const cards = qa(scope, ".asset-card").map((c) => c.textContent ?? "");
   assert.ok(
     cards.some((t) => t.includes("video-segundo.mov") && t.includes("em uso em 1 clipe(s)")),

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { LETTER_STYLE_IDS, LETTER_STYLES, type LetterStyleId } from "../editor/letterStyles";
 import type { SpeechQuality } from "../editor/transcription";
 import type { TimedText } from "../editor/timedText";
@@ -59,8 +59,8 @@ export function SpeechPanel({ cues, stale, state, available, onGenerate, onCance
   </section>;
 }
 
-export function TextPanel({ cues, duration, onChange, onPreview, children }: {
-  cues: TimedText[]; duration: number; onChange: (cues: TimedText[]) => void; onPreview: () => void; children?: ReactNode;
+export function TextPanel({ cues, duration, onChange, onPreview }: {
+  cues: TimedText[]; duration: number; onChange: (cues: TimedText[]) => void; onPreview: () => void;
 }) {
   const [text, setText] = useState(""), [start, setStart] = useState("0"),
     [end, setEnd] = useState("3"), [error, setError] = useState(""), [id, setId] = useState<string | null>(null);
@@ -69,7 +69,7 @@ export function TextPanel({ cues, duration, onChange, onPreview, children }: {
   return <section className="sessions-panel" aria-label="Texto manual">
     <div className="session-body">
       <h2>Texto</h2>
-      <p className="panel-tip">Escreva um título, aviso ou chamada na parte de cima do vídeo. Isso não altera as legendas da fala.</p>
+      <p className="panel-tip">Escreva um título, aviso ou chamada no vídeo. Isso não altera as legendas da fala.</p>
       <label className="timed-field">Texto na tela
         <textarea value={text} maxLength={120} onChange={e => setText(e.target.value)} rows={2} placeholder="Ex.: Episódio novo!" />
       </label>
@@ -93,7 +93,7 @@ export function TextPanel({ cues, duration, onChange, onPreview, children }: {
         if (cues.some(c => c.id !== id && b > c.start && a < c.end)) {
           setError("Esse intervalo já tem um texto manual. Ajuste o tempo ou edite aquele texto."); return;
         }
-        onChange([...cues.filter(c => c.id !== id), { id: id ?? crypto.randomUUID(), start: a, end: Math.min(b, duration), text: text.trim(), letterStyle: style || undefined }].sort((x,y) => x.start - y.start));
+        onChange([...cues.filter(c => c.id !== id), { id: id ?? crypto.randomUUID(), start: a, end: Math.min(b, duration), text: text.trim(), letterStyle: style || undefined, position: cues.find(c => c.id === id)?.position }].sort((x,y) => x.start - y.start));
         clear();
       }}>{id ? "Salvar texto" : "Adicionar texto"}</button>
       {id && <button onClick={clear}>Cancelar edição</button>}
@@ -107,7 +107,6 @@ export function TextPanel({ cues, duration, onChange, onPreview, children }: {
         </ul>
         <button onClick={onPreview}>Ver o vídeo com texto</button>
       </>}
-      {children}
     </div>
   </section>;
 }
