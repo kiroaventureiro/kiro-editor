@@ -275,8 +275,8 @@ test("importar vídeo entra na montagem e o fluxo vai para Corte seco (projeto n
     /já na montagem/,
     "o aviso confirma que o vídeo entrou na montagem",
   );
-  // A duração aparece no card de Velocidade.
-  assert.match(scope.textContent, /22[,.]4 s/, "a montagem tem 22,4 s de vídeo");
+  // O card Texto mostra a duração real da montagem.
+  assert.match(scope.textContent, /Duração da montagem: 22,40 s/, "a montagem tem 22,4 s de vídeo");
 });
 
 test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async () => {

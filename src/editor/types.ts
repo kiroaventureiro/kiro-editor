@@ -56,6 +56,7 @@ export interface Track {
 }
 
 export interface ProjectSettings {
+  videoLook?: import("./videoLooks").VideoLook;
   width: number;
   height: number;
   fps: number;

@@ -1,9 +1,9 @@
 /**
- * Teste e2e: o assistente tem 10 passos —
+ * Teste e2e: o assistente tem 11 passos —
  * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
- * Posição na tela → Publicação. A navegação usa os botões do rodapé de cada card
- * ("Continuar para …") e o atalho de teclado 9 para ir à Publicação; a
- * exportação abre pelo botão "Exportar episódio" do passo Publicação.
+ * Posição na tela → Efeitos do vídeo → Exportação. A navegação usa os botões do rodapé de cada card
+ * ("Continuar para …") e o atalho 0 para ir à Exportação; a
+ * exportação abre pelo botão "Exportar vídeo" do último passo.
  * A prévia monta UMA instância por vez: nos cards de edição o vídeo é visto
  * na REVISÃO em tela cheia (botão "Ver o vídeo": só o vídeo + os
  * controles + aprovar); no passo Publicação ela monta dentro do card.
@@ -326,36 +326,21 @@ try {
   assert.equal(await page.locator(".missing").count(), 0);
   assert.equal(await page.locator(".clip").count(), 0, "timeline is absent");
   console.log("Media persistence after reload passed");
-  // Atalho 9 vai direto à Publicação; a exportação abre pelo botão
-  // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o
-  // primeiro é o do corpo). Com erros no check, o primeiro clique só
-  // arma "Exportar mesmo assim".
-  const openExport = async () => {
-    await page
-      .getByRole("button", { name: "Exportar episódio", exact: true })
-      .first()
-      .click();
-    const confirm = page.getByRole("button", {
-      name: "Exportar mesmo assim",
-      exact: true,
-    });
-    if (await confirm.first().isVisible().catch(() => false))
-      await confirm.first().click();
-    await page
-      .getByRole("button", { name: "Gerar e baixar vídeo" })
-      .waitFor();
-  };
   await page.keyboard.press("8");
   assert.equal(await captionPosition.getByRole("button", { name: "Em cima" }).getAttribute("aria-pressed"), "true");
   assert.equal(await textPosition.getByRole("button", { name: "No meio" }).getAttribute("aria-pressed"), "true");
-  await page.keyboard.press("9");
-  await page
-    .getByRole("button", { name: "Exportar episódio", exact: true })
-    .first()
-    .waitFor();
-  await openExport();
+  await page.getByRole("button", { name: "Continuar para Efeitos do vídeo" }).click();
+  const looks = page.getByRole("group", { name: "Estilos do vídeo" });
+  assert.equal(await looks.getByRole("button", { name: "Original" }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "Continuar para Exportação" }).click();
+  const exportButton = page.getByRole("button", { name: "Exportar vídeo", exact: true });
+  assert.equal(await exportButton.count(), 1);
+  assert.equal(await page.getByRole("combobox").count(), 0);
+  assert.equal(await page.getByText("Capa do episódio", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Hashtags", { exact: true }).count(), 0);
+  await page.locator("section.wizard-card:not(.wizard-hidden) [data-testid=preview-video]").waitFor();
   const downloaded = page.waitForEvent("download", { timeout: 90000 });
-  await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
+  await exportButton.click();
   const download = await downloaded,
     file = `${output}/${download.suggestedFilename()}`;
   await download.saveAs(file);
@@ -469,11 +454,36 @@ try {
   await page.keyboard.press("6");
   assert.equal(await effects.getByRole("button", { name: "Suave", exact: true }).getAttribute("aria-pressed"), "true");
   await page.keyboard.press("9");
-  await openExport();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await looks.getByRole("button", { name: "Preto e branco" }).click();
+  assert.equal(await looks.getByRole("button", { name: "Preto e branco" }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("slider", { name: "Nitidez" }).fill("65");
+  await page.getByRole("button", { name: "Ver ajustes no vídeo" }).click();
+  const videoHost = page.locator(".review-overlay [data-testid=preview-video]");
+  assert.match(await videoHost.evaluate(el => getComputedStyle(el).filter), /saturate\(0\)/);
+  assert.match(await videoHost.evaluate(el => getComputedStyle(el).filter), /url\(/);
+  await page.getByLabel("Posição em segundos").fill("1");
+  await page.getByLabel("Posição em segundos").press("Enter");
+  const stillColor = page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text) span");
+  await stillColor.waitFor();
+  assert.equal(await stillColor.evaluate(el => getComputedStyle(el).color), "rgb(89, 238, 255)");
+  await page.getByRole("button", { name: "Aprovar e continuar" }).click();
   const boostedEvent = page.waitForEvent("download", { timeout: 90000 });
-  await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
+  await exportButton.click();
   const boostedPath = `${output}/volume-150.${file.split(".").at(-1)}`;
   await (await boostedEvent).saveAs(boostedPath);
+  const monochromePixel = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", "0.7", "-i", boostedPath, "-vf", "crop=80:80:200:550,scale=1:1",
+    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+  ]);
+  assert.ok(Math.max(...monochromePixel) - Math.min(...monochromePixel) < 10 && monochromePixel[0] > 20,
+    `exported source is grayscale (not black): ${[...monochromePixel]}`);
+  const retainedCaption = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", "1", "-i", boostedPath, "-vf", "crop=720:112:0:200",
+    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+  ]);
+  assert.ok(retainedCaption.some((_, i, arr) => i % 3 === 0 && cyan(arr[i], arr[i + 1], arr[i + 2])),
+    "color adjustments must not desaturate captions");
   const boostedPCM = execFileSync("ffmpeg", [
     "-v", "error", "-i", boostedPath, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1",
   ]);
@@ -492,11 +502,10 @@ try {
   assert.ok(ratio > 1.36 && ratio < 1.64, `150% export should measure roughly 1.5× the 100% waveform, got ${ratio}`);
   console.log("150% export waveform ratio:", ratio.toFixed(3));
   // Cancellation must not create a false successful download.
-  await openExport();
-  await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
+  await exportButton.click();
   await page.getByRole("button", { name: "Cancelar exportação" }).click();
   await page.getByText("Exportação cancelada.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Fechar exportação" }).click();
+  await page.getByRole("dialog", { name: "Exportando vídeo" }).waitFor({ state: "detached" });
   // Mobile layout remains usable without overflowing the viewport —
   // no passo Publicação e no passo Importação (a tela reclamada).
   await page.setViewportSize({ width: 390, height: 844 });
@@ -505,7 +514,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 9; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 10; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -534,7 +543,8 @@ try {
           "continuous playback",
           "independent caption and title positions in mobile preview and export, timeline absent",
           "persistent media after reload",
-          "720p video export",
+          "single-click 720p video export",
+          "grayscale video, with original caption colors and sound",
           "all scenes in export",
           "audible mixed audio",
           "cancel export",

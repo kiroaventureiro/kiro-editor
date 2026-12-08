@@ -288,6 +288,7 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "efeitos",
     "texto",
     "posicao",
+    "visual",
     "publicacao",
   ]);
   assert.equal(sessions.sessionStatus(oneBeatStory(), "corte-seco"), "em andamento");
@@ -654,12 +655,14 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   assert.ok(q(scope, 'textarea[placeholder="Ex.: Episódio novo!"]'));
   await clickVisibleButton(scope, /Continuar para Posição na tela/, "Continuar para Posição na tela");
   assert.equal(qa(scope, ".timeline").length, 0);
-  await clickVisibleButton(scope, /Continuar para Publicação/, "Continuar para Publicação");
+  await clickVisibleButton(scope, /Continuar para Efeitos do vídeo/, "Continuar para Efeitos do vídeo");
+  await clickVisibleButton(scope, /Continuar para Exportação/, "Continuar para Exportação");
   await waitFor(
-    () => /Publicação/.test(visibleStep(scope)),
+    () => /Exportação/.test(visibleStep(scope)),
     "chegou na Publicação",
   );
-  // Na Publicação a prévia monta dentro do card — e continua sendo UMA só.
+  assert.equal(qa(scope, 'select[aria-label="Preset de exportação"]').length, 0);
+  // Na Exportação a prévia monta dentro do card — e continua sendo UMA só.
   assert.equal(
     qa(scope, '[data-testid="preview-video"]').length,
     1,

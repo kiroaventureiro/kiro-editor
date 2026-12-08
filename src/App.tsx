@@ -9,7 +9,7 @@
  * os projetos existentes ficam num link discreto.
  *
  * Importação → Cortar silêncios → Velocidade → Volume → Legendas automáticas
- * → Modelos → Efeitos → Texto → Posição na tela → Publicação.
+ * → Modelos → Efeitos → Texto → Posição na tela → Efeitos do vídeo → Exportação.
  * O vídeo importado já entra na montagem. Os cortes sugeridos são
  * apresentados em tela cheia para ouvir e aprovar antes de salvar.
  * A regra da prévia vale para todos os cards: a prévia é só o vídeo +
@@ -37,14 +37,14 @@ import {
 } from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
+import { VideoLooks } from "./components/VideoLooks";
 import { OverlayPositions } from "./components/OverlayPositions";
 import SessionsPanel, {
   type DryCutPanelState,
-  type ExportSummary,
   type TransitionMode,
 } from "./components/SessionsPanel";
-import { createEmptyProject, projectPresets } from "./editor/project";
-import type { Clip, KiroProject, MediaAsset, ProjectSettings } from "./editor/types";
+import { createEmptyProject } from "./editor/project";
+import type { Clip, KiroProject, MediaAsset } from "./editor/types";
 import { historyReducer } from "./editor/history";
 import { assetUsage } from "./editor/assets";
 import {
@@ -53,7 +53,6 @@ import {
   allBeats,
   applyStoryToProject,
   beatStartTime,
-  checkStory,
   createEpisode,
   duplicateBeat,
   ensureImportTarget,
@@ -73,10 +72,9 @@ import {
 } from "./editor/story";
 import {
   defaultPresetFor,
-  presetById,
   presetsFor,
 } from "./editor/exportPresets";
-import { canExportResolution, proUpsellMessage } from "./editor/plan";
+import { canExportResolution } from "./editor/plan";
 import {
   changeSpeed,
   clamp,
@@ -135,16 +133,6 @@ const dryCutBasis = (beat: Beat) => JSON.stringify([
 ]);
 const cutTime = (seconds: number) => `${seconds.toFixed(2).replace(".", ",")} s`;
 
-const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[] = [
-  { value: "9:16", label: "Reels / Shorts · 9:16" },
-  { value: "16:9", label: "YouTube · 16:9" },
-  { value: "1:1", label: "Quadrado · 1:1" },
-  { value: "4:5", label: "Feed · 4:5" },
-  { value: "2:3", label: "Retrato · 2:3" },
-  { value: "4:3", label: "Clássico · 4:3" },
-  { value: "21:9", label: "Ultrawide · 21:9" },
-];
-
 /** Os passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
@@ -156,7 +144,8 @@ const WIZARD_STEPS = [
   { id: "efeitos", label: "Efeitos de legenda" },
   { id: "texto", label: "Texto" },
   { id: "posicao", label: "Posição na tela" },
-  { id: "publicacao", label: "Publicação" },
+  { id: "visual", label: "Efeitos do vídeo" },
+  { id: "publicacao", label: "Exportação" },
 ] as const;
 
 function resumeKey(p: KiroProject) {
@@ -180,26 +169,16 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [saveState, setSaveState] = useState<"saving" | "saved" | "error">("saved");
   const [projects, setProjects] = useState<KiroProject[] | null>(null),
-    [exportOpen, setExportOpen] = useState(false),
-    [resolution, setResolution] = useState(720),
     [progress, setProgress] = useState<number | null>(null);
-  // Assistente: a tela (landing ou um passo) e o passo atual (0–5).
+  // Assistente: a tela inicial ou o card ativo.
   // A tela inicial é a Importação quando o projeto está vazio; com
   // conteúdo (assets ou beats), a landing — o teste e2e depende disso.
   const [screen, setScreen] = useState<"landing" | "wizard">("wizard"),
-    [step, setStep] = useState(0),
-    // "Exportar mesmo assim" (check com erros) — vive aqui para o rodapé
-    // do card de Publicação e o botão do corpo usarem a mesma decisão.
-    [exportConfirm, setExportConfirm] = useState(false);
-  // Fase 1 — sessões da história, zona segura, clipe selecionado na sessão.
-  const [presetId, setPresetId] = useState(() =>
-      defaultPresetFor(createEmptyProject().settings).id,
-    ),
-    [safeZone, setSafeZone] = useState(() =>
+    [step, setStep] = useState(0);
+  const [safeZone, setSafeZone] = useState(() =>
       typeof window === "undefined" ? false : window.innerWidth <= 768,
     ),
-    [selectedBeatId, setSelectedBeatId] = useState<string | null>(null),
-    [exportSummary, setExportSummary] = useState<ExportSummary | null>(null);
+    [selectedBeatId, setSelectedBeatId] = useState<string | null>(null);
   // Estrutura v2 — corte seco: a análise roda por trás (o card mostra
   // só a pílula "Trabalhando…"), a proposta é mostrada antes de aplicar
   // e o vídeo cortado é apresentado em tela cheia para aprovar.
@@ -240,9 +219,6 @@ export default function App() {
     (t) => t.locked && t.clips.some((c) => c.id === selectedClip?.id),
   );
   const format = recordingFormat();
-  const visiblePresets = presetsFor(project.settings.aspectRatio);
-  const activePreset =
-    visiblePresets.find((p) => p.id === presetId) ?? visiblePresets[0];
   const story = project.story;
   const episode = story ? activeEpisode(story) : null;
   const stepKey = resumeKey(project);
@@ -250,9 +226,6 @@ export default function App() {
     if (!loaded || screen !== "wizard") return;
     try { localStorage.setItem(stepKey, WIZARD_STEPS[step].id); } catch { /* Storage can be unavailable. */ }
   }, [loaded, screen, step, stepKey]);
-  const storyErrors = story
-    ? checkStory(story).filter((i) => i.level === "erro").length
-    : 0;
   // Quantos clipes da montagem usam cada asset — alimenta o botão de
   // excluir da biblioteca (0 = pode sair direto).
   const usageCounts = useMemo(() => {
@@ -425,11 +398,6 @@ export default function App() {
     setSelected([found.beat.clip.id]);
     setSelectedBeatId(beatId);
     setTime(beatStartTime(story, beatId) ?? found.beat.clip.start);
-  };
-  const goToBeat = (beatId: string) => {
-    setScreen("wizard");
-    setStep(4); // Legendas automáticas
-    selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
     end = () => dispatch({ type: "end" });
@@ -654,7 +622,6 @@ export default function App() {
   };
   const goStep = (n: number) => {
     if (n !== 4 && captionJob.current) cancelSpeech();
-    setExportConfirm(false);
     setScreen("wizard");
     setStep(Math.max(0, Math.min(WIZARD_STEPS.length - 1, n)));
   };
@@ -662,23 +629,9 @@ export default function App() {
     if (captionJob.current) cancelSpeech();
     setScreen("landing");
   };
-  /**
-   * Exportar a partir do card de Publicação (botão do corpo e botão
-   * primário do rodapé): com erros no check, o primeiro clique só arma a
-   * confirmação ("Exportar mesmo assim"); o segundo abre o diálogo.
-   */
-  const requestExport = () => {
-    if (storyErrors > 0 && !exportConfirm) {
-      setExportConfirm(true);
-      return;
-    }
-    setExportConfirm(false);
-    setPlaying(false);
-    setExportOpen(true);
-  };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (exporting || busy || !loaded || projects || exportOpen) return;
+      if (exporting || busy || !loaded || projects) return;
       const target = e.target as HTMLElement;
       if (target.closest('input,textarea,select,[contenteditable="true"]'))
         return;
@@ -732,10 +685,10 @@ export default function App() {
             projectDuration(project),
           ),
         );
-      } else if (e.key >= "1" && Number(e.key) < WIZARD_STEPS.length) {
-        // Atalhos dos passos (1–9): Corte seco..Publicação.
+      } else if (/^[0-9]$/.test(e.key)) {
+        // 1–9 percorrem os cards de edição; 0 abre Exportação.
         e.preventDefault();
-        goStep(Number(e.key));
+        goStep(e.key === "0" ? WIZARD_STEPS.length - 1 : Number(e.key));
       } else if (e.key === "Enter" && !target.closest("button")) {
         // Enter avança um passo no assistente (nunca com a revisão aberta).
         if (screen === "wizard" && !review) {
@@ -947,15 +900,12 @@ export default function App() {
     setTime(0);
     setSelected([]);
     setSelectedBeatId(null);
-    setExportSummary(null);
-    setExportConfirm(false);
     setDryCut(null);
     dryCutRun.current = null;
     const withStory = ensureStory(p);
     current.current = withStory;
     dispatch({ type: "load", project: withStory });
     setProjects(null);
-    setPresetId(defaultPresetFor(withStory.settings).id);
     const beats = withStory.story ? allBeats(withStory.story).length : 0;
     let destination = beats ? 1 : 0;
     if (beats) {
@@ -968,9 +918,9 @@ export default function App() {
         const oldV3 = Number(v3);
         const oldV4 = Number(v4);
         const n = saved !== null ? WIZARD_STEPS.findIndex(s => s.id === saved)
-          : v4 !== null ? oldV4 === 7 ? 9 : oldV4 >= 6 ? oldV4 + 1 : oldV4
-            : v3 !== null ? oldV3 === 6 ? 9 : oldV3 >= 5 ? oldV3 + 2 : oldV3
-              : previous === 5 ? 4 : previous === 6 ? 9 : previous;
+          : v4 !== null ? oldV4 === 7 ? 10 : oldV4 >= 6 ? oldV4 + 1 : oldV4
+            : v3 !== null ? oldV3 === 6 ? 10 : oldV3 >= 5 ? oldV3 + 2 : oldV3
+              : previous === 5 ? 4 : previous === 6 ? 10 : previous;
         if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -1377,67 +1327,31 @@ export default function App() {
     input.click();
   };
   const exportVideo = async () => {
+    const snapshot = current.current;
+    if (abort.current || videoDuration(snapshot) <= 0 || !format) return;
+    const episode = snapshot.story ? activeEpisode(snapshot.story) : undefined;
+    const options = presetsFor(snapshot.settings.aspectRatio);
+    const preset = options.find(p => p.id === episode?.exportPresetId && canExportResolution(p.resolution))
+      ?? options.find(p => p.resolution === 720) ?? defaultPresetFor(snapshot.settings);
     setPlaying(false);
-    setProgress(0);
+    setNotice("");
     const controller = new AbortController();
     abort.current = controller;
+    setProgress(0);
     try {
-      await enqueueSave(current.current);
-      // Fase 1: o preset de exportação é real — o bitrate dele vai para o render.
-      const result = await renderVideo(
-        current.current,
-        resolution,
-        controller.signal,
-        setProgress,
-        {
-          videoBitsPerSecond: activePreset.videoBitsPerSecond,
-          audioBitsPerSecond: activePreset.audioBitsPerSecond,
-        },
-      );
-      download(
-        result.blob,
-        `${safeName(project.name)}-${resolution}p.${result.extension}`,
-      );
-      setExportSummary({
-        duration: projectDuration(current.current),
-        format: result.extension.toUpperCase(),
-        presetLabel: activePreset.label,
+      const result = await renderVideo(snapshot, preset.resolution, controller.signal, setProgress, {
+        videoBitsPerSecond: preset.videoBitsPerSecond,
+        audioBitsPerSecond: preset.audioBitsPerSecond,
       });
+      if (controller.signal.aborted) return;
+      download(result.blob, `${safeName(snapshot.name)}-${preset.resolution}p.${result.extension}`);
       setNotice(`Vídeo ${result.extension.toUpperCase()} exportado.`);
-      setExportOpen(false);
     } catch (e) {
       setNotice(error(e));
     } finally {
       abort.current = null;
       setProgress(null);
     }
-  };
-  const copyCaption = async () => {
-    if (!episode) return;
-    const text = `${episode.caption ?? ""}\n${episode.hashtags ?? ""}`.trim();
-    if (!text) {
-      setNotice("Escreva a legenda na sessão Publicação antes de copiar.");
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice("Legenda copiada — cole no Instagram, TikTok ou YouTube Shorts.");
-    } catch {
-      setNotice("Não foi possível copiar. Selecione a legenda e copie manualmente.");
-    }
-  };
-  const onAspect = (r: ProjectSettings["aspectRatio"]) => {
-    edit((p) => ({
-      ...p,
-      settings: { ...p.settings, aspectRatio: r, ...projectPresets[r] },
-    }));
-    const next = defaultPresetFor({
-      ...project.settings,
-      aspectRatio: r,
-      ...projectPresets[r],
-    });
-    setPresetId(next.id);
-    setResolution(next.resolution);
   };
   // Props compartilhadas pelos cards do assistente.
   // Estrutura v2: a prévia é mínima — só o vídeo + os controles de
@@ -1483,7 +1397,6 @@ export default function App() {
   const panelProps = {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
-    onUpdateEpisode: updateEpisodeFields,
     onCutBeat: cutBeat,
     onRestoreCut: restoreCutEntry,
     onSelectBeat: selectBeat,
@@ -1491,27 +1404,7 @@ export default function App() {
       selectBeat(beatId);
       openReview("cortes");
     },
-    onGoToBeat: goToBeat,
-    onOpenExport: requestExport,
-    presetId: activePreset.id,
-    aspectRatio: project.settings.aspectRatio,
-    onAspectChange: onAspect,
-    aspectOptions: ASPECT_OPTIONS,
-    onPresetChange: (id: string) => {
-      const next = presetById(id);
-      setPresetId(next.id);
-      setResolution(next.resolution);
-      updateEpisodeFields({ exportPresetId: next.id });
-    },
-    recordingFormatLabel:
-      format?.extension.toUpperCase() ?? "Indisponível",
-    exportSummary,
-    onCopyCaption: () => void copyCaption(),
     selectedBeatId,
-    onBegin: begin,
-    onEnd: end,
-    exportConfirm,
-    onExportConfirmChange: setExportConfirm,
     // Estrutura v2: corte seco, velocidade, volume, transições.
     dryCut,
     onDryCutSkip: skipDryCut,
@@ -1547,10 +1440,9 @@ export default function App() {
           : `Voltar para ${WIZARD_STEPS[i - 1].label}`}
       </button>
       {i === WIZARD_STEPS.length - 1 ? (
-        <button className="primary" onClick={requestExport}>
-          {exportConfirm && storyErrors > 0
-            ? "Exportar mesmo assim"
-            : "Exportar episódio"}
+        <button className="primary" disabled={exporting || !format || videoDuration(project) <= 0}
+          onClick={() => void exportVideo()}>
+          <Download size={17} /> Exportar vídeo
         </button>
       ) : (
         <button className="primary" onClick={() => goStep(i + 1)}>
@@ -1560,10 +1452,10 @@ export default function App() {
     </div>
   );
   /**
-   * O conteúdo de cada passo (7 passos, estrutura v2 2026-12-07). Todos
+   * O conteúdo de cada passo. Todos
    * os cards ficam montados no DOM (o ativo visível, os demais ocultos):
    * a biblioteca permanece carregada durante o fluxo. A PRÉVIA só monta no
-   * passo ativo (Publicação) ou na revisão em tela cheia (o overlay):
+   * passo ativo (Exportação) ou na revisão em tela cheia (o overlay):
    * três instâncias montadas ao mesmo tempo disputavam o decodificador
    * do iPhone e a prévia visível não carregava o .mov HEVC.
    *
@@ -1573,7 +1465,7 @@ export default function App() {
    */
   const stepBody = (i: number) => {
     // A prévia só monta no passo ativo — nunca junto com a revisão.
-    const showPreview = i === step && !review;
+    const showPreview = i === step && !review && !exporting && screen === "wizard";
     if (i === 0)
       return (
         <>
@@ -1670,25 +1562,24 @@ export default function App() {
         onPreview={reviewPosition} />}
       {stepFooter(8)}
     </>;
-    // Publicação: check da história, capa, legenda e exportar. É o único
-    // passo com a prévia dentro do card (para escolher a capa vendo o
-    // quadro) — e só monta quando este é o passo ativo.
-    return (
-      <>
-        {showPreview && (
-          <div className="wizard-preview wizard-preview-hero">
-            <Preview {...previewProps} />
-          </div>
-        )}
-        {story && (
-          <SessionsPanel story={story} session="publicacao" {...panelProps} />
-        )}
-        {stepFooter(9)}
-      </>
-    );
+    if (i === 9) return <>
+      <VideoLooks look={episode?.videoLook}
+        onChange={videoLook => updateEpisodeFields({ videoLook })}
+        onPreview={() => openReview("legendas")} canPreview={videoDuration(project) > 0} />
+      {stepFooter(9)}
+    </>;
+    return <>
+      {showPreview && (
+        <div className="wizard-preview wizard-preview-hero">
+          <Preview {...previewProps} />
+        </div>
+      )}
+      {!format && <p className="panel-tip">Este navegador não consegue exportar o vídeo.</p>}
+      {stepFooter(10)}
+    </>;
   };
   const stepWidthClass = (i: number) => {
-    if (i === 9) return "wizard-card-xwide";
+    if (i === 10) return "wizard-card-xwide";
     if (i === 4) return "wizard-card-wide";
     return "";
   };
@@ -1701,7 +1592,7 @@ export default function App() {
           {saveState === "saving" ? "Salvando…" : saveState === "error" ? "Edição não salva" : "Salvo neste aparelho"}
         </span>
       )}
-      <main className="wizard-main" inert={exportOpen || !!projects || busy}>
+      <main className="wizard-main" inert={exporting || !!projects || busy}>
         <div
           className={`wizard-landing ${screen === "landing" ? "" : "wizard-hidden"}`}
         >
@@ -1930,101 +1821,13 @@ export default function App() {
           </section>
         </div>
       )}
-      {exportOpen && (
+      {exporting && (
         <div className="modal-backdrop">
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Exportar vídeo"
-          >
-            <div className="modal-heading">
-              <h2>Seu vídeo, pronto para sair</h2>
-              <button
-                aria-label="Fechar exportação"
-                disabled={exporting}
-                onClick={() => setExportOpen(false)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <p>A montagem completa, com textos, movimento e áudio.</p>
-            <label>
-              Preset de exportação
-              <select
-                aria-label="Preset de exportação"
-                disabled={exporting}
-                value={activePreset.id}
-                onChange={(e) => {
-                  const next = presetById(e.target.value);
-                  setPresetId(next.id);
-                  setResolution(next.resolution);
-                }}
-              >
-                {visiblePresets.map((p) => (
-                  <option
-                    key={p.id}
-                    value={p.id}
-                    disabled={!canExportResolution(p.resolution)}
-                  >
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="panel-tip">{activePreset.description}</p>
-            <div className="export-specs">
-              <span>
-                Formato{" "}
-                <strong>
-                  {format?.extension.toUpperCase() ?? "Indisponível"}
-                </strong>
-              </span>
-              <span>
-                Saída{" "}
-                <strong>
-                  {activePreset.width} × {activePreset.height}
-                </strong>
-              </span>
-              <span>
-                Duração <strong>{projectDuration(project).toFixed(1)} s</strong>
-              </span>
-            </div>
-            {!canExportResolution(activePreset.resolution) && (
-              <p className="panel-tip">
-                {proUpsellMessage("Exportação em 4K")}
-              </p>
-            )}
-            <p className="panel-tip">
-              Exportação local em tempo real. Mantenha esta aba visível e o
-              dispositivo ativo até terminar. O formato depende do navegador
-              {format
-                ? ` — neste navegador: ${format.extension.toUpperCase()}`
-                : ""}
-              ; esta versão não faz conversão posterior para MP4.
-            </p>
-            {exporting ? (
-              <>
-                <progress
-                  aria-label="Progresso da exportação"
-                  max={100}
-                  value={progress ?? 0}
-                />
-                <p>{Math.round(progress ?? 0)}% · Renderizando sua montagem</p>
-                <button onClick={() => abort.current?.abort()}>
-                  Cancelar exportação
-                </button>
-              </>
-            ) : (
-              <button
-                className="primary"
-                disabled={!format}
-                onClick={() => void exportVideo()}
-              >
-                <Download size={17} />
-                Gerar e baixar vídeo
-              </button>
-            )}
+          <section className="modal" role="dialog" aria-modal="true" aria-label="Exportando vídeo">
+            <h2>Exportando vídeo</h2>
+            <progress aria-label="Progresso da exportação" max={100} value={progress ?? 0} />
+            <p className="panel-tip">{Math.round(progress ?? 0)}% · Mantenha esta tela aberta até terminar.</p>
+            <button type="button" onClick={() => abort.current?.abort()}>Cancelar exportação</button>
           </section>
         </div>
       )}

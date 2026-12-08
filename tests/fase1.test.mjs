@@ -229,6 +229,7 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
     "efeitos",
     "texto",
     "posicao",
+    "visual",
     "publicacao",
   ]) {
     assert.equal(sessions.SESSION_META[id].available, true);
@@ -242,6 +243,7 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
     "efeitos",
     "texto",
     "posicao",
+    "visual",
     "publicacao",
   ]);
 });

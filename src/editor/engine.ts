@@ -1,3 +1,4 @@
+import { isOriginalLook, normalizeVideoLook, VideoLookRenderer } from "./videoLooks";
 import { captionFrame } from "./captionEffects";
 import { letterColor, letterStyle } from "./letterStyles";
 import type { Clip, KiroProject } from "./types";
@@ -64,6 +65,7 @@ export function mediaTimeToProjectTime(
 }
 /** One composition path shared by preview and recorded output. Track order is bottom to top. */
 export class Composition {
+  private lookRenderer?: VideoLookRenderer;
   private resources = new Map<string, Resource>();
   private gains = new Map<string, GainNode>();
   private pending = new Set<string>();
@@ -474,8 +476,12 @@ export class Composition {
                 c.fit === "preencher"
                   ? Math.max(w / sw, h / sh)
                   : Math.min(w / sw, h / sh);
+              const look = normalizeVideoLook(this.project.settings.videoLook);
+              const picture = source instanceof HTMLVideoElement && c.type === "video" && source.readyState >= 2 && !isOriginalLook(look)
+                ? (this.lookRenderer ??= new VideoLookRenderer()).filter(source, look, sw * fit, sh * fit)
+                : source;
               ctx.drawImage(
-                source,
+                picture,
                 (-sw * fit) / 2,
                 (-sh * fit) / 2,
                 sw * fit,
@@ -501,6 +507,7 @@ export class Composition {
         r.removeAttribute("src");
         r.load();
       }
+    this.lookRenderer?.dispose();
     this.resources.clear();
     this.gains.clear();
     for (const url of this.mediaUrls.values()) URL.revokeObjectURL(url);

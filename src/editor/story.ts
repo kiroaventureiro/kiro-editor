@@ -96,6 +96,7 @@ export interface Episode {
   hookBeatId?: string;
   scenes: Scene[];
   exportPresetId?: string;
+  videoLook?: import("./videoLooks").VideoLook;
   caption?: string;
   hashtags?: string;
   /** Beat cuja imagem é a capa do episódio (Publicação, Fase 1). */
@@ -416,6 +417,7 @@ export function applyStoryToProject(
   return {
     ...project,
     story,
+    settings: { ...project.settings, videoLook: activeEpisode(story)?.videoLook },
     tracks: generateTimeline(story, project),
     updatedAt: new Date().toISOString(),
   };

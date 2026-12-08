@@ -9,9 +9,8 @@
  * a música baixa sozinha durante a fala. Cortes — um cartão por beat
  * inteiro, a chave com transição / corte seco, registro de cortes com
  * Restaurar. Legendas — revisão do texto que aparece na tela, um trecho
- * por vez (o vídeo já está pronto: não se escreve fala). Publicação —
- * check da história com "Ir para o beat", capa por beat, preset com
- * dimensões e formato real, legenda + hashtags, exportar.
+ * por vez (o vídeo já está pronto: não se escreve fala). A exportação
+ * tem seu próprio card com prévia e download direto.
  */
 import { useState } from "react";
 import { type SessionId } from "../editor/sessions";
@@ -19,10 +18,8 @@ import {
   activeEpisode,
   allBeats,
   beatStartTime,
-  checkStory,
   type Beat,
   type BeatKind,
-  type Episode,
   type Scene,
   type Story,
 } from "../editor/story";
@@ -38,14 +35,6 @@ import {
   volumePercent,
   type VolumeLevel,
 } from "../editor/ritmo";
-import { presetById, presetsFor } from "../editor/exportPresets";
-import type { ProjectSettings } from "../editor/types";
-
-export interface ExportSummary {
-  duration: number;
-  format: string;
-  presetLabel: string;
-}
 
 /** Estado do corte seco no card (o App é o dono; o painel só mostra). */
 export interface DryCutPanelState {
@@ -63,7 +52,6 @@ interface SessionsPanelProps {
   session: SessionId;
   onUpdateBeat: (beatId: string, patch: Partial<Beat>) => void;
   onUpdateScene: (sceneId: string, patch: Partial<Scene>) => void;
-  onUpdateEpisode: (patch: Partial<Episode>) => void;
   onCutBeat: (
     beatId: string,
     opts?: { confirmRequired?: boolean; confirmHook?: boolean; reason?: string },
@@ -72,29 +60,7 @@ interface SessionsPanelProps {
   onSelectBeat: (beatId: string) => void;
   /** Abrir a revisão em tela cheia no beat escolhido. */
   onPreviewBeat: (beatId: string) => void;
-  onGoToBeat: (beatId: string) => void;
-  onOpenExport: () => void;
-  presetId: string;
-  aspectRatio: ProjectSettings["aspectRatio"];
-  /** O formato do projeto mora aqui (junto ao preset) desde a revisão
-   * radical-mínima: saiu do passo Importação, que é só a zona de importação. */
-  onAspectChange: (r: ProjectSettings["aspectRatio"]) => void;
-  aspectOptions: { value: ProjectSettings["aspectRatio"]; label: string }[];
-  onPresetChange: (id: string) => void;
-  recordingFormatLabel: string;
-  exportSummary: ExportSummary | null;
-  onCopyCaption: () => void;
   selectedBeatId: string | null;
-  onBegin: () => void;
-  onEnd: () => void;
-  /**
-   * Revisão do assistente (2026-12-06): a confirmação "exportar mesmo
-   * assim" vive no App, não aqui — o rodapé do card de Publicação (o
-   * botão primário do assistente) e o botão "Exportar episódio" do corpo
-   * usam a mesma confirmação, e o App é quem decide abrir o diálogo.
-   */
-  exportConfirm: boolean;
-  onExportConfirmChange: (v: boolean) => void;
   // ---- estrutura v2 ----
   /** O corte seco (proposta, análise, erro) — null quando não há vídeo. */
   dryCut: DryCutPanelState | null;
@@ -517,199 +483,6 @@ export default function SessionsPanel(props: SessionsPanelProps) {
         </div>
       )}
 
-      {session === "publicacao" && (
-        <div className="session-body">
-          <p className="panel-tip">
-            O check da história lista exatamente o que falta antes de
-            publicar — episódio, cena e beat.
-          </p>
-          <StoryCheck story={story} onGoToBeat={props.onGoToBeat} />
-          <PublicationBody {...props} episode={episode} exportConfirm={props.exportConfirm} setExportConfirm={props.onExportConfirmChange} />
-        </div>
-      )}
     </section>
-  );
-}
-
-function StoryCheck({
-  story,
-  onGoToBeat,
-}: {
-  story: Story;
-  onGoToBeat: (beatId: string) => void;
-}) {
-  const issues = checkStory(story);
-  if (!issues.length)
-    return (
-      <p className="panel-tip">
-        ✓ História pronta: cenas com os beats obrigatórios, gancho nos 2
-        primeiros segundos e falas com legenda.
-      </p>
-    );
-  return (
-    <ul className="story-check">
-      {issues.map((issue, i) => (
-        <li key={i} className={`issue-${issue.level}`}>
-          <strong>{issue.level === "erro" ? "Falta: " : "Atenção: "}</strong>
-          {issue.message}{" "}
-          {issue.beatId && (
-            <button onClick={() => onGoToBeat(issue.beatId!)}>
-              Ir para o beat
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function PublicationBody(
-  props: SessionsPanelProps & {
-    episode: Episode;
-    exportConfirm: boolean;
-    setExportConfirm: (v: boolean) => void;
-  },
-) {
-  const { story, episode } = props;
-  const issues = checkStory(story);
-  const errors = issues.filter((i) => i.level === "erro");
-  const beats = allBeats(story);
-  const defaultCover =
-    beats.find((b) => b.required) ?? beats[0];
-  const coverId = episode.coverBeatId ?? defaultCover?.id;
-  const preset = presetById(props.presetId);
-  const captionText = `${episode.caption ?? ""}\n${episode.hashtags ?? ""}`.trim();
-  const captionLength = captionText.length;
-
-  const exportNow = () => {
-    // A confirmação de "exportar mesmo assim" (quando o check tem erros)
-    // é decidida pelo App, em onOpenExport — o rodapé do card de
-    // Publicação usa a mesma decisão.
-    props.onOpenExport();
-  };
-
-  return (
-    <>
-      <label>
-        Capa do episódio
-        <span className="field-hint">
-          O quadro que aparece antes do play. Clique num beat para ver o
-          quadro na prévia.
-        </span>
-        <span className="cover-picker">
-          {beats.map((beat) => (
-            <button
-              key={beat.id}
-              type="button"
-              className={coverId === beat.id ? "cover-option active" : "cover-option"}
-              aria-pressed={coverId === beat.id}
-              onClick={() => {
-                props.onUpdateEpisode({ coverBeatId: beat.id });
-                props.onSelectBeat(beat.id);
-              }}
-            >
-              {beat.text.trim().slice(0, 40) || "(beat sem texto)"} ·{" "}
-              {beat.clip.duration.toFixed(1)} s
-            </button>
-          ))}
-          {!beats.length && (
-            <span className="panel-tip">Nenhum beat ainda.</span>
-          )}
-        </span>
-      </label>
-      <label>
-        Formato
-        <select
-          aria-label="Formato do projeto"
-          value={props.aspectRatio}
-          onChange={(e) =>
-            props.onAspectChange(
-              e.target.value as ProjectSettings["aspectRatio"],
-            )
-          }
-        >
-          {props.aspectOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <span className="field-hint">
-          O formato da montagem — o preset abaixo segue ele.
-        </span>
-      </label>
-      <label>
-        Preset de exportação
-        <select
-          aria-label="Preset de exportação"
-          value={props.presetId}
-          onChange={(e) => props.onPresetChange(e.target.value)}
-        >
-          {presetsFor(props.aspectRatio).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <span className="field-hint">
-          Saída: {preset.width} × {preset.height} ·{" "}
-          {props.recordingFormatLabel} (neste navegador) ·{" "}
-          {preset.description}
-        </span>
-      </label>
-      <label>
-        Legenda do post
-        <textarea
-          rows={3}
-          value={episode.caption ?? ""}
-          placeholder="A legenda que acompanha o vídeo na publicação…"
-          onFocus={props.onBegin}
-          onBlur={props.onEnd}
-          onChange={(e) => props.onUpdateEpisode({ caption: e.target.value })}
-        />
-      </label>
-      <label>
-        Hashtags
-        <input
-          value={episode.hashtags ?? ""}
-          placeholder="#anime #desenho #cartoon"
-          onFocus={props.onBegin}
-          onBlur={props.onEnd}
-          onChange={(e) => props.onUpdateEpisode({ hashtags: e.target.value })}
-        />
-        <span className="field-hint">
-          {captionLength} / 2200 caracteres
-        </span>
-      </label>
-      {props.exportConfirm && errors.length > 0 && (
-        <p className="panel-tip">
-          ⚠ Ainda há {errors.length} erro(s) no check. Exportar mesmo assim
-          pode publicar um episódio incompleto.
-        </p>
-      )}
-      <button className="primary" onClick={exportNow}>
-        {props.exportConfirm && errors.length
-          ? "Exportar mesmo assim"
-          : "Exportar episódio"}
-      </button>
-      {props.exportConfirm && errors.length > 0 && (
-        <button onClick={() => props.setExportConfirm(false)}>
-          Voltar e corrigir
-        </button>
-      )}
-      {props.exportSummary && (
-        <div className="export-summary">
-          <p>
-            ✓ Vídeo exportado: {props.exportSummary.duration.toFixed(1)} s ·{" "}
-            {props.exportSummary.format} ·{" "}
-            {props.exportSummary.presetLabel}
-          </p>
-          <button onClick={props.onCopyCaption}>Copiar legenda</button>
-          <p className="panel-tip">
-            Cole a legenda no Instagram, TikTok ou YouTube Shorts.
-          </p>
-        </div>
-      )}
-    </>
   );
 }

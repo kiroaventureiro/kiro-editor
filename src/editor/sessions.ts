@@ -15,6 +15,7 @@ export type SessionId =
   | "efeitos"
   | "texto"
   | "posicao"
+  | "visual"
   | "publicacao";
 
 export interface SessionMeta {
@@ -34,6 +35,7 @@ export const SESSION_ORDER: SessionId[] = [
   "efeitos",
   "texto",
   "posicao",
+  "visual",
   "publicacao",
 ];
 
@@ -47,7 +49,8 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
   efeitos: { id: "efeitos", label: "Efeitos de legenda", shortcut: "6", available: true },
   texto: { id: "texto", label: "Texto", shortcut: "7", available: true },
   posicao: { id: "posicao", label: "Posição na tela", shortcut: "8", available: true },
-  publicacao: { id: "publicacao", label: "Publicação", shortcut: "9", available: true },
+  visual: { id: "visual", label: "Efeitos do vídeo", shortcut: "9", available: true },
+  publicacao: { id: "publicacao", label: "Exportação", shortcut: "0", available: true },
 };
 
 export type SessionStatus = "feita" | "em andamento" | "aviso";
@@ -93,6 +96,7 @@ export function sessionStatus(story: Story, session: SessionId): SessionStatus {
     if (incomplete) return "aviso";
     return story.cutLog.some((c) => !c.restored) ? "em andamento" : "feita";
   }
+  if (session === "visual") return episode?.videoLook ? "feita" : "em andamento";
   if (session === "publicacao") {
     if (issues.some((i) => i.level === "erro")) return "aviso";
     if (issues.length) return "em andamento";

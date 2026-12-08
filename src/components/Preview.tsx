@@ -1,7 +1,8 @@
+import { lookFilter, lookKernel, normalizeVideoLook } from "../editor/videoLooks";
 import { captionFrame } from "../editor/captionEffects";
 import { letterColor, letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
 import { Composition, isMediaLoadError } from "../editor/engine";
 import { activeAt, clamp, projectDuration } from "../editor/operations";
@@ -70,6 +71,8 @@ export default function Preview({
   // neste contêiner e toca por hardware — o canvas fica escondido
   // enquanto há vídeo ativo. `nativeState` guarda o que o rAF viu por
   // último, para o React só re-renderizar quando o modo muda.
+  const lookId = "kiro-sharp-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const videoLook = normalizeVideoLook(project.settings.videoLook);
   const nativeHost = useRef<HTMLDivElement>(null);
   const nativeState = useRef<{ active: boolean; fit?: string }>({
     active: false,
@@ -463,8 +466,14 @@ export default function Preview({
             aspectRatio: project.settings.aspectRatio.replace(":", " / "),
           }}
         >
+          {!!videoLook.sharpness && <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
+            <filter id={lookId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+              <feConvolveMatrix order="3" kernelMatrix={lookKernel(videoLook.sharpness)} edgeMode="duplicate" preserveAlpha />
+            </filter>
+          </svg>}
           <div
             className="preview-native"
+            style={{ filter: lookFilter(videoLook, lookId) }}
             ref={nativeHost}
             data-testid="preview-video"
           />
