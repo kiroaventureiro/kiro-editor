@@ -9,9 +9,11 @@
     "tauri": "tauri",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "test:e2e": "node tests/browser.mjs && node tests/creator-browser.mjs"
+    "test:e2e": "node tests/browser.mjs && node tests/creator-browser.mjs",
+    "test:captions": "node tests/captions-browser.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
     "@tauri-apps/api": "^2.0.0",
     "fix-webm-duration": "^1.0.6",
     "lucide-react": "^0.468.0",

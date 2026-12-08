@@ -517,49 +517,6 @@ export default function SessionsPanel(props: SessionsPanelProps) {
         </div>
       )}
 
-      {session === "legendas" && (
-        <div className="session-body">
-          <p className="panel-tip">
-            O vídeo já está pronto — aqui você só revisa o texto que
-            aparece na tela, um trecho por vez. A legenda nasce do que já
-            foi dito no vídeo; edite o texto e a prévia mostra na hora.
-          </p>
-          <div className="caption-review">
-            {allBeats(story).map((beat) => {
-              const start = beatStartTime(story, beat.id) ?? beat.clip.start;
-              const text = beat.caption?.text ?? beat.text;
-              return (
-                <div className="caption-row" key={beat.id}>
-                  <span className="caption-row-time">
-                    {start.toFixed(1)} s · {KIND_LABELS[beat.kind]}
-                  </span>
-                  <input
-                    aria-label={`Legenda do beat ${beat.kind} em ${start.toFixed(1)} segundos`}
-                    value={text}
-                    onFocus={props.onBegin}
-                    onBlur={props.onEnd}
-                    onChange={(e) =>
-                      props.onUpdateBeat(beat.id, {
-                        text: e.target.value,
-                        caption: e.target.value.trim()
-                          ? { text: e.target.value, styleId: "reel" }
-                          : null,
-                      })
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <p className="panel-tip">
-            O SRT importado cai aqui, um texto por trecho.
-          </p>
-          <button className="primary" onClick={props.onReviewVideo}>
-            Ver o vídeo
-          </button>
-        </div>
-      )}
-
       {session === "publicacao" && (
         <div className="session-body">
           <p className="panel-tip">

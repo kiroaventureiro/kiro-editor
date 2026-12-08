@@ -365,10 +365,10 @@ export default function Preview({
   // Legenda ativa neste instante (clipe de texto da timeline): na
   // prévia nativa ela vira sobreposição HTML sobre o vídeo, porque o
   // canvas — que desenhava a legenda — está escondido.
-  const captionClip = project.tracks
-    .flatMap((t) => t.clips)
-    .find((c) => c.type === "text" && activeAt(c, time));
-  const captionText = captionClip?.text ?? "";
+  const activeText = project.tracks.filter(t => !t.muted).flatMap(t => t.clips)
+    .filter(c => c.type === "text" && activeAt(c, time));
+  const captionText = activeText.find(c => !c.id.startsWith("manual-overlay-"))?.text;
+  const manualText = activeText.find(c => c.id.startsWith("manual-overlay-"))?.text;
   return (
     <section className={`preview-wrap${minimal ? " preview-minimal" : ""}`}>
       {!minimal && (
@@ -456,6 +456,7 @@ export default function Preview({
             ref={nativeHost}
             data-testid="preview-video"
           />
+          {manualText && <div className="preview-native-caption preview-manual-text" aria-hidden="true">{manualText}</div>}
           {captionText && (
             <div className="preview-native-caption" aria-hidden="true">
               {captionText}

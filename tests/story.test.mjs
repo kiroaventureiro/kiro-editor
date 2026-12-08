@@ -240,12 +240,12 @@ test("remover cena mostra as dependências, mas não bloqueia", () => {
 test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — todas de verdade", () => {
   assert.deepEqual(
     sessions.SESSION_ORDER,
-    ["corte-seco", "velocidade", "volume", "cortes", "legendas", "publicacao"],
+    ["corte-seco", "velocidade", "volume", "legendas", "texto", "publicacao"],
   );
   for (const id of sessions.SESSION_ORDER)
     assert.equal(sessions.SESSION_META[id].available, true);
   // Enter avança um passo por vez, sem pular: Cortes → Legendas.
-  assert.equal(sessions.nextSession("cortes"), "legendas");
+  assert.equal(sessions.nextSession("volume"), "legendas");
   const s = story.createStoryProject();
   assert.equal(sessions.sessionStatus(s, "legendas"), "em andamento");
 });

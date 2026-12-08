@@ -17,7 +17,7 @@ const sessionsSrc = readFileSync(
   "utf8",
 );
 const panelSrc = readFileSync(
-  join(root, "src/components/SessionsPanel.tsx"),
+  join(root, "src/components/TimedTextPanels.tsx"),
   "utf8",
 );
 const librarySrc = readFileSync(
@@ -32,7 +32,7 @@ const css = readFileSync(
 test("assistente tem 7 passos: Importação → Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação", () => {
   assert.match(
     appSrc,
-    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "cortes", label: "Cortes" \},\n  \{ id: "legendas", label: "Legendas" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
+    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "legendas", label: "Legendas automáticas" \},\n  \{ id: "texto", label: "Texto" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
   );
   assert.ok(!appSrc.includes('"escrita"'), "o passo Escrita não existe mais");
   assert.match(appSrc, /Passo \$\{i \+ 1\} de 7/);
@@ -41,7 +41,7 @@ test("assistente tem 7 passos: Importação → Corte seco → Velocidade → Vo
 test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — nenhuma automática", () => {
   assert.match(
     sessionsSrc,
-    /"corte-seco",\n  "velocidade",\n  "volume",\n  "cortes",\n  "legendas",\n  "publicacao",/,
+    /"corte-seco",\n  "velocidade",\n  "volume",\n  "legendas",\n  "texto",\n  "publicacao",/,
   );
   assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true \}/);
   assert.ok(!sessionsSrc.includes('| "escrita"'), "a sessão Escrita não existe mais no modelo");
@@ -53,9 +53,9 @@ test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicaç�
   );
 });
 
-test("passo Legendas: revisão de legenda por beat, sem card de fala", () => {
-  assert.match(panelSrc, /session === "legendas"/);
-  assert.match(panelSrc, /O vídeo já está pronto — aqui você só revisa o texto/);
+test("legendas da fala ficam separadas de Texto", () => {
+  assert.match(panelSrc, /export function SpeechPanel/);
+  assert.match(panelSrc, /export function TextPanel/);
   assert.match(panelSrc, /caption-review/);
   assert.ok(!panelSrc.includes("session === \"escrita\""), "o painel Escrita não existe mais");
   assert.ok(!panelSrc.includes("onAddBeat"), "não há mais adicionar beat/cena no painel");

@@ -66,7 +66,6 @@ import {
   addBeat,
   allBeats,
   applyStoryToProject,
-  attachCaptionClip,
   beatStartTime,
   checkStory,
   createEpisode,
@@ -141,6 +140,9 @@ import {
 import { recordingFormat, renderVideo } from "./editor/engine";
 import { buildProjectBackup, openProjectBackup } from "./editor/backup";
 
+import { SpeechPanel, TextPanel, type SpeechState } from "./components/TimedTextPanels";
+import { captionBasis, captionCues, videoDuration } from "./editor/timedText";
+
 const dryCutBasis = (beat: Beat) => JSON.stringify([
   beat.id, beat.clip.assetId, beat.clip.duration, beat.clip.sourceIn, beat.clip.sourceOut,
   beat.clip.speed, speechSpansFromBeat(beat),
@@ -163,13 +165,13 @@ const WIZARD_STEPS = [
   { id: "corte-seco", label: "Cortar silêncios" },
   { id: "velocidade", label: "Velocidade" },
   { id: "volume", label: "Volume" },
-  { id: "cortes", label: "Cortes" },
-  { id: "legendas", label: "Legendas" },
+  { id: "legendas", label: "Legendas automáticas" },
+  { id: "texto", label: "Texto" },
   { id: "publicacao", label: "Publicação" },
 ] as const;
 
 function resumeKey(p: KiroProject) {
-  return `kiro-editor-step:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
+  return `kiro-editor-step-v3:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
 }
 
 export default function App() {
@@ -234,6 +236,8 @@ export default function App() {
           manual?: boolean;
         }
     >(null);
+  const captionJob = useRef<AbortController | null>(null);
+  const [speechState, setSpeechState] = useState<SpeechState | null>(null);
   const abort = useRef<AbortController | null>(null),
     dirty = useRef(false),
     ready = useRef(false),
@@ -436,7 +440,7 @@ export default function App() {
   };
   const goToBeat = (beatId: string) => {
     setScreen("wizard");
-    setStep(5); // Legendas
+    setStep(4); // Legendas automáticas
     selectBeat(beatId);
   };
   const begin = () => dispatch({ type: "begin" }),
@@ -707,12 +711,19 @@ export default function App() {
     }
   };
   // Assistente — navegação entre os passos.
+  const cancelSpeech = () => {
+    captionJob.current?.abort();
+    captionJob.current = null;
+    setSpeechState(null);
+  };
   const goStep = (n: number) => {
+    if (n !== 4 && captionJob.current) cancelSpeech();
     setExportConfirm(false);
     setScreen("wizard");
     setStep(Math.max(0, Math.min(WIZARD_STEPS.length - 1, n)));
   };
   const goHome = () => {
+    if (captionJob.current) cancelSpeech();
     setScreen("landing");
   };
   /**
@@ -787,7 +798,7 @@ export default function App() {
         );
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // No passo Cortes, as setas ↑↓ andam entre os beats.
-        if (screen === "wizard" && step === 4 && story) {
+        if (screen === "wizard" && step === 5 && story) {
           const beats = allBeats(story);
           const idx = beats.findIndex((b) => b.id === selectedBeatId);
           const next =
@@ -1008,6 +1019,7 @@ export default function App() {
     }
   };
   const switchProject = async (p: KiroProject) => {
+    cancelSpeech();
     await enqueueSave(current.current);
     setPlaying(false);
     setTime(0);
@@ -1027,7 +1039,9 @@ export default function App() {
     if (beats) {
       try {
         const saved = localStorage.getItem(resumeKey(withStory));
-        const n = saved === null ? Number.NaN : Number(saved);
+        const legacy = saved === null ? localStorage.getItem(resumeKey(withStory).replace("-v3:", ":")) : null;
+        const previous = legacy === null ? Number.NaN : Number(legacy);
+        const n = saved !== null ? Number(saved) : previous === 5 ? 4 : previous;
         if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -1084,32 +1098,51 @@ export default function App() {
       setBusy(false);
     }
   };
-  /**
-   * Fase 1 — importar SRT anexa cada legenda ao beat que ela cobre no
-   * tempo (a legenda é fala real). Sem beat correspondente, vira um beat
-   * de texto na última cena.
-   */
-  const importCaptions = async (file?: File) => {
-    if (!file) return;
+  const importCaptions = async (file: File) => {
+    cancelSpeech();
+    const projectAtStart = current.current;
+    if (!projectAtStart.story) return;
+    const ep = activeEpisode(projectAtStart.story);
     try {
-      const clips = parseSrt(await file.text());
-      if (!clips.length)
-        throw new Error("Não foram encontradas legendas SRT válidas.");
-      let s = current.current.story ?? migrateLegacyProject(current.current);
-      let attached = 0;
-      for (const clip of clips) {
-        const result = attachCaptionClip(s, clip);
-        s = result.story;
-        if (result.attached) attached++;
+      const duration = videoDuration(projectAtStart);
+      if (file.size > 2 * 1024 * 1024) throw new Error("O arquivo de legendas deve ter até 2 MB.");
+      const clips = parseSrt(await file.text()).sort((a, b) => a.start - b.start);
+      const cues = captionCues(clips.map(c => ({ timestamp: [c.start, c.start + c.duration], text: c.text ?? "" })), duration);
+      if (!cues.length) throw new Error("O arquivo não tem legendas no intervalo deste vídeo.");
+      if (current.current.id !== projectAtStart.id || !current.current.story ||
+        activeEpisode(current.current.story).id !== ep.id ||
+        captionBasis(activeEpisode(current.current.story)) !== captionBasis(ep)) return;
+      updateEpisodeFields({ speechCaptions: { basis: captionBasis(ep), cues, kind: "srt" } });
+      setSpeechState({ status: "result", message: `${cues.length} legenda(s) importada(s). Confira na prévia.` });
+    } catch (e) { setSpeechState({ status: "result", message: error(e) }); }
+  };
+  const generateSpeechCaptions = async () => {
+    if (captionJob.current) return;
+    const snapshot = current.current;
+    if (!snapshot.story) return;
+    const ep = activeEpisode(snapshot.story);
+    const basis = captionBasis(ep);
+    const controller = new AbortController();
+    captionJob.current = controller;
+    setSpeechState({ status: "reading" });
+    try {
+      const { montageSpeech, recognizeSpeech } = await import("./editor/transcription");
+      const pcm = await montageSpeech(snapshot, controller.signal);
+      const chunks = pcm ? await recognizeSpeech(pcm, controller.signal, status => setSpeechState({ status })) : [];
+      const live = current.current.story && activeEpisode(current.current.story);
+      if (controller.signal.aborted || current.current.id !== snapshot.id || !live || live.id !== ep.id) return;
+      if (captionBasis(live) !== basis) throw new Error("A montagem mudou. Gere as legendas novamente.");
+      const cues = captionCues(chunks, videoDuration(snapshot));
+      if (!cues.length) {
+        setSpeechState({ status: "result", message: "Não encontrei falas para legendar. Nada foi alterado." });
+        return;
       }
-      edit((p) => applyStoryToProject(p, s));
-      setNotice(
-        attached === clips.length
-          ? `${clips.length} legenda(s) anexada(s) às falas dos beats.`
-          : `${attached} de ${clips.length} legenda(s) anexada(s) às falas; o restante virou beat de texto.`,
-      );
+      updateEpisodeFields({ speechCaptions: { basis, cues, kind: "auto" } });
+      setSpeechState({ status: "result", message: `${cues.length} legenda(s) criada(s). Revise o texto antes de exportar.` });
     } catch (e) {
-      setNotice(error(e));
+      if (!controller.signal.aborted) setSpeechState({ status: "result", message: error(e) });
+    } finally {
+      if (captionJob.current === controller) captionJob.current = null;
     }
   };
   /**
@@ -1560,8 +1593,8 @@ export default function App() {
       if (step === 1) openDryCutReview();
       else if (step === 2) openReview("velocidade");
       else if (step === 3) openReview("volume");
-      else if (step === 4) openReview("cortes");
-      else if (step === 5) openReview("legendas");
+      else if (step === 4) openReview("legendas");
+      else if (step === 5) openReview("cortes");
     },
   };
   const timelineProps = {
@@ -1697,44 +1730,35 @@ export default function App() {
           {stepFooter(3)}
         </>
       );
-    // Cortes e transições: cortar por beat + a chave corte seco / com
-    // transição. A timeline fica montada no DOM neste passo (o e2e conta
-    // `.clip` depois do reload, na landing).
     if (i === 4)
       return (
         <>
-          {story && (
-            <SessionsPanel story={story} session="cortes" {...panelProps} />
-          )}
-          <details className="timeline-details">
-            <summary>Ver timeline</summary>
-            <Timeline {...timelineProps} />
-          </details>
+          {episode && <SpeechPanel key={episode.id} cues={episode.speechCaptions?.cues ?? []}
+            stale={!!episode.speechCaptions && episode.speechCaptions.basis !== captionBasis(episode)}
+            state={speechState} available={project.assets.some(a => a.type === "video") && Boolean(firstVideoBeat())}
+            onGenerate={() => void generateSpeechCaptions()} onCancel={cancelSpeech}
+            onChange={cues => episode.speechCaptions && updateEpisodeFields({ speechCaptions: { ...episode.speechCaptions, cues } })}
+            onPreview={() => openReview("legendas")} onImport={file => void importCaptions(file)}
+          />}
           {stepFooter(4)}
         </>
       );
-    // Legendas: só revisão do texto, uma por vez — o vídeo já está
-    // feito, não se escreve fala. O SRT vive aqui.
     if (i === 5)
       return (
         <>
-          <label className="srt-import">
-            Importar legendas SRT
-            <input
-              aria-label="Importar legendas SRT"
-              hidden
-              type="file"
-              accept=".srt,.vtt"
-              onChange={(e) => {
-                if (e.target.files?.[0])
-                  void importCaptions(e.target.files[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          {story && (
-            <SessionsPanel story={story} session="legendas" {...panelProps} />
-          )}
+          {episode && <TextPanel key={episode.id} cues={episode.manualText ?? []}
+            duration={videoDuration(project)}
+            onChange={manualText => updateEpisodeFields({ manualText })}
+            onPreview={() => openReview("cortes")}>
+            <details className="timeline-details">
+              <summary>Montagem avançada (opcional)</summary>
+              {story && <SessionsPanel story={story} session="cortes" {...panelProps} />}
+              <details className="timeline-details">
+                <summary>Ver timeline</summary>
+                <Timeline {...timelineProps} />
+              </details>
+            </details>
+          </TextPanel>}
           {stepFooter(5)}
         </>
       );

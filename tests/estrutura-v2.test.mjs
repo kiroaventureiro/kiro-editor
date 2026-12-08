@@ -26,6 +26,7 @@ await build({
     "src/editor/sessions.ts",
     "src/editor/story.ts",
     "src/editor/project.ts",
+    "src/editor/timedText.ts",
   ],
   outdir: dir,
   bundle: true,
@@ -36,6 +37,8 @@ const drycut = await import(pathToFileURL(join(dir, "drycut.js")));
 const ritmo = await import(pathToFileURL(join(dir, "ritmo.js")));
 const sessions = await import(pathToFileURL(join(dir, "sessions.js")));
 const story = await import(pathToFileURL(join(dir, "story.js")));
+const timedText = await import(pathToFileURL(join(dir, "timedText.js")));
+const projectModule = await import(pathToFileURL(join(dir, "project.js")));
 await rm(dir, { recursive: true, force: true });
 
 // ---- energia sintética: fala 0–2 s, silêncio 2–5 s, fala 5–10 s ----
@@ -155,6 +158,28 @@ const oneBeatStory = () => {
   return s;
 };
 
+test("legendas da fala e texto manual ficam em camadas independentes", () => {
+  const s = oneBeatStory();
+  const ep = story.activeEpisode(s);
+  const basis = timedText.captionBasis(ep);
+  const cues = timedText.captionCues([
+    { timestamp: [.5, 1.5], text: " Primeira fala " },
+    { timestamp: [3, 4], text: "Segunda fala" },
+  ], 10);
+  ep.speechCaptions = { basis, cues, kind: "auto" };
+  ep.manualText = [{ id: "manual", start: 0, end: 3, text: "Título manual" }];
+  const p = projectModule.createEmptyProject();
+  const render = (input) => story.generateTimeline(input, p).flatMap(t => t.clips).filter(c => c.type === "text");
+  assert.deepEqual(render(s).map(c => [c.text, c.start, c.y]), [
+    ["Primeira fala", .5, 31], ["Segunda fala", 3, 31], ["Título manual", 0, -30],
+  ]);
+  assert.equal(render(ritmo.applyVolumeLevel(s, "150")).length, 3);
+  const edited = ritmo.applySpeed(s, 1.25);
+  assert.notEqual(timedText.captionBasis(story.activeEpisode(edited)), basis);
+  assert.equal(render(edited).some(c => c.id.startsWith("speech-caption-")), false);
+  assert.equal(render(edited).some(c => c.id === "manual-overlay-manual"), true);
+});
+
 test("marcação manual: seleciona intervalos em tempo do clipe, preserva fala e é reversível", () => {
   const s = oneBeatStory();
   const beat = story.allBeats(s)[0];
@@ -258,8 +283,8 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "corte-seco",
     "velocidade",
     "volume",
-    "cortes",
     "legendas",
+    "texto",
     "publicacao",
   ]);
   assert.equal(sessions.sessionStatus(oneBeatStory(), "corte-seco"), "em andamento");
@@ -614,32 +639,14 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   );
   await clickButton(scope, /Aprovar e continuar/, "Aprovar e continuar");
   await waitFor(
-    () => /Cortes/.test(visibleStep(scope)),
-    "aprovar o volume avança para Cortes",
+    () => /Legendas automáticas/.test(visibleStep(scope)),
+    "aprovar o volume avança para Legendas automáticas",
   );
-
-  // Cortes: ver o vídeo e aprovar avança para Legendas.
-  await clickVisibleButton(scope, /Ver o vídeo/, "Ver o vídeo");
-  await waitFor(
-    () => q(scope, ".review-overlay") !== null,
-    "a revisão dos cortes abre",
-  );
-  await clickButton(scope, /Aprovar e continuar/, "Aprovar e continuar");
-  await waitFor(
-    () => /Legendas/.test(visibleStep(scope)),
-    "aprovar os cortes avança para Legendas",
-  );
-
-  // Legendas: o SRT vive aqui; seguir para Publicação.
-  assert.ok(
-    q(scope, 'input[aria-label="Importar legendas SRT"]'),
-    "o SRT está no passo Legendas",
-  );
-  await clickVisibleButton(
-    scope,
-    /Continuar para Publicação/,
-    "Continuar para Publicação",
-  );
+  assert.ok(q(scope, 'input[aria-label="Importar legendas SRT"]'));
+  await clickVisibleButton(scope, /Continuar para Texto/, "Continuar para Texto");
+  await waitFor(() => /Texto/.test(visibleStep(scope)), "Texto é um passo separado");
+  assert.ok(q(scope, 'textarea[placeholder="Ex.: Episódio novo!"]'));
+  await clickVisibleButton(scope, /Continuar para Publicação/, "Continuar para Publicação");
   await waitFor(
     () => /Publicação/.test(visibleStep(scope)),
     "chegou na Publicação",

@@ -98,7 +98,7 @@ test("Preview: prévia nativa com o elemento <video> por hardware", () => {
   assert.match(previewSrc, /if \(newFrame && !native\)/);
   // A legenda vira sobreposição HTML sobre o vídeo nativo.
   assert.match(previewSrc, /preview-native-caption/);
-  assert.match(previewSrc, /captionClip/);
+  assert.match(previewSrc, /activeText/);
   // No celular a prévia nasce leve (360): menos custo ao Safari.
   assert.match(previewSrc, /window\.innerWidth <= 768 \? 360 : 540/);
 });

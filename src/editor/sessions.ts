@@ -1,14 +1,7 @@
 /**
  * Sessões dinâmicas — o trabalho dentro de cada cena, uma decisão por tela.
  *
- * Ordem fixa (estrutura v2, aprovada pelo Renato em 2026-12-07):
- * Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação.
- * Legendas NÃO vem primeiro: para criadores, o primeiro passo é tirar
- * os silêncios do áudio, depois acertar o ritmo (velocidade) e o som
- * (volume). Só então vêm cortes manuais e transições, legendas e
- * publicação. A sessão antiga (Legendas em segundo, Transições e Áudio
- * como painéis "automáticos") saiu — Transições vive dentro de Cortes
- * (uma chave só) e Áudio virou o card Volume.
+ * Montagem avançada ainda existe, mas não é um passo obrigatório.
  */
 import { checkStory, type Story } from "./story";
 
@@ -18,6 +11,7 @@ export type SessionId =
   | "volume"
   | "cortes"
   | "legendas"
+  | "texto"
   | "publicacao";
 
 export interface SessionMeta {
@@ -32,8 +26,8 @@ export const SESSION_ORDER: SessionId[] = [
   "corte-seco",
   "velocidade",
   "volume",
-  "cortes",
   "legendas",
+  "texto",
   "publicacao",
 ];
 
@@ -41,8 +35,9 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
   "corte-seco": { id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true },
   velocidade: { id: "velocidade", label: "Velocidade", shortcut: "2", available: true },
   volume: { id: "volume", label: "Volume", shortcut: "3", available: true },
-  cortes: { id: "cortes", label: "Cortes", shortcut: "4", available: true },
-  legendas: { id: "legendas", label: "Legendas", shortcut: "5", available: true },
+  cortes: { id: "cortes", label: "Montagem avançada", shortcut: "", available: true },
+  legendas: { id: "legendas", label: "Legendas automáticas", shortcut: "4", available: true },
+  texto: { id: "texto", label: "Texto", shortcut: "5", available: true },
   publicacao: { id: "publicacao", label: "Publicação", shortcut: "6", available: true },
 };
 
@@ -64,7 +59,9 @@ export function sessionStatus(story: Story, session: SessionId): SessionStatus {
   if (session === "volume") {
     return episode?.volumeLevel !== undefined ? "feita" : "em andamento";
   }
+  if (session === "texto") return episode?.manualText?.length ? "feita" : "em andamento";
   if (session === "legendas") {
+    if (episode?.speechCaptions?.cues.length) return "feita";
     // A legenda é o texto que aparece na tela: o texto do beat (ou a
     // legenda dele, quando existe). Beat sem texto vira aviso no check.
     const missingText = issues.some((i) =>

@@ -136,8 +136,11 @@ try {
     .first()
     .waitFor();
   await page
-    .getByRole("button", { name: "Continuar para Cortes", exact: true })
+    .getByRole("button", { name: "Continuar para Legendas automáticas", exact: true })
     .click();
+  // The optional legacy assembly tools are nested under Texto.
+  await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
+  await page.getByText("Montagem avançada (opcional)", { exact: true }).click();
   // Cortes: a prévia vive na REVISÃO em tela cheia — "Ver o vídeo" abre
   // o overlay (só o vídeo + os controles + aprovar). O card visível é o
   // de Cortes; os outros cards (ocultos) também têm "Ver o vídeo".
@@ -258,7 +261,7 @@ try {
   // Legendas (passo 5): o SRT vive aqui — anexa a legenda ao beat que
   // cobre 0,5–1,5 s e cria o clipe de texto na timeline.
   await page
-    .getByRole("button", { name: "Continuar para Legendas", exact: true })
+    .getByRole("button", { name: "Voltar para Legendas automáticas", exact: true })
     .click();
   await page
     .getByLabel("Importar legendas SRT")
@@ -266,9 +269,14 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".clip-text").length === 1,
   );
-  await page
-    .getByRole("button", { name: "Continuar para Publicação", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
+  await page.getByLabel("Texto na tela").fill("Título manual");
+  await page.getByRole("button", { name: "Adicionar texto" }).click();
+  await page.getByRole("button", { name: "Ver o vídeo com texto" }).click();
+  await page.getByLabel("Posição em segundos").fill("1");
+  await page.locator(".review-overlay .preview-manual-text").getByText("Título manual").waitFor();
+  await page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text)").getByText("História KIRO").waitFor();
+  await page.getByRole("button", { name: "Aprovar e continuar" }).click();
   await page.locator('.wizard-shell[data-save-state="saved"]').waitFor();
   await page.reload();
   // Projeto com conteúdo abre na landing mínima.
@@ -277,7 +285,7 @@ try {
     .waitFor();
   assert.equal(await page.locator(".asset-card").count(), 4);
   assert.equal(await page.locator(".missing").count(), 0);
-  assert.equal(await page.locator(".clip").count(), 5);
+  assert.equal(await page.locator(".clip").count(), 6);
   console.log("Media persistence after reload passed");
   // Atalho 6 vai direto à Publicação; a exportação abre pelo botão
   // "Exportar episódio" do card (corpo e rodapé têm o mesmo nome — o

@@ -24,6 +24,7 @@
  */
 import type { Clip, KiroProject, Track, TrackType } from "./types";
 import type { VolumeLevel } from "./ritmo";
+import { captionBasis, timedTextClip, type SpeechCaptions, type TimedText } from "./timedText";
 
 export type BeatKind =
   | "fala"
@@ -109,6 +110,8 @@ export interface Episode {
    */
   speed?: number;
   volumeLevel?: VolumeLevel;
+  speechCaptions?: SpeechCaptions;
+  manualText?: TimedText[];
   dryCut?: {
     applied: boolean;
     removedSeconds: number;
@@ -306,6 +309,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
   // da prévia (o volume segue o envelope); na prévia nativa de vídeo o
   // quadro não desvanece — só o som. O padrão é corte seco (sem fade).
   const withTransition = episode.transitionMode === "com-transicao";
+  const currentCaptions = episode.speechCaptions?.basis === captionBasis(episode) ? episode.speechCaptions : undefined;
   for (let si = 0; si < episode.scenes.length; si++) {
     const scene = episode.scenes[si];
     for (let bi = 0; bi < scene.beats.length; bi++) {
@@ -328,7 +332,7 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
       }
       track.clips.push(clip);
       cursor.set(type, start + clip.duration);
-      const caption = beat.caption ?? defaultCaptionFor(beat);
+      const caption = currentCaptions ? null : (beat.caption ?? defaultCaptionFor(beat));
       if (caption) {
         const textTrack = trackFor("text", "Textos");
         const captionStart = start + (caption.startOffset ?? 0);
@@ -344,6 +348,15 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
           color: "#ffe14d",
         });
       }
+    }
+  }
+  const videoEnd = cursor.get("video") ?? 0;
+  for (const [cues, manual] of [[currentCaptions?.cues, false], [episode.manualText, true]] as const) {
+    if (!Array.isArray(cues)) continue;
+    for (const cue of cues) {
+      const clip = timedTextClip(cue, manual);
+      if (!clip || clip.start >= videoEnd) continue;
+      trackFor("text", "Textos").clips.push({ ...clip, duration: Math.min(clip.duration, videoEnd - clip.start) });
     }
   }
   // Ordem estável das trilhas: vídeo, áudio, texto — como no 0.5.
@@ -1039,6 +1052,7 @@ export function checkStory(story: Story): StoryIssue[] {
         episodeId: episode.id,
         message: `O episódio "${episode.title}" não tem nenhuma cena.`,
       });
+    const hasTimedCaptions = episode.speechCaptions?.basis === captionBasis(episode) && episode.speechCaptions.cues.length > 0;
     for (const scene of episode.scenes) {
       if (!scene.beats.length)
         issues.push({
@@ -1058,7 +1072,7 @@ export function checkStory(story: Story): StoryIssue[] {
           message: `A cena "${scene.title}" está incompleta: ${cutRequired.length} beat(s) obrigatório(s) cortado(s) — "${cutRequired[0].text.trim().slice(0, 60)}". Restaure no registro de cortes.`,
         });
       for (const beat of scene.beats) {
-        if (beat.kind === "fala" && !beat.text.trim())
+        if (!hasTimedCaptions && beat.kind === "fala" && !beat.text.trim())
           issues.push({
             level: "aviso",
             episodeId: episode.id,
@@ -1066,7 +1080,7 @@ export function checkStory(story: Story): StoryIssue[] {
             beatId: beat.id,
             message: `Beat de fala sem texto na cena "${scene.title}". Revise a legenda no passo Legendas.`,
           });
-        if (beat.kind === "fala" && !beat.caption && !beat.text.trim())
+        if (!hasTimedCaptions && beat.kind === "fala" && !beat.caption && !beat.text.trim())
           issues.push({
             level: "aviso",
             episodeId: episode.id,

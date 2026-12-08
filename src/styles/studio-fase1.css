@@ -1478,3 +1478,12 @@ body {
 
 .manual-cut .manual-cut-add { border-color: var(--accent); font-weight: 700; }
 .manual-cut-summary { margin: 0; color: var(--muted); font-size: 13px; }
+
+.preview-native-caption.preview-manual-text { top: 15%; bottom: auto; color: #fff; }
+.preview-native-caption { white-space: pre-line; }
+.timed-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.timed-field { display: grid; gap: 4px; min-width: 0; }
+.timed-field textarea, .timed-field input, .caption-row textarea {
+  min-width: 0; width: 100%; border-radius: 10px; padding: 7px; border: 1px solid var(--glass-border);
+  background: var(--glass-input); color: var(--ink); font-size: 16px;
+}
