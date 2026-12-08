@@ -2,18 +2,17 @@
  * Ritmo — velocidade e volume (estrutura v2, cards 2 e 3).
  *
  * Depois do corte seco, o criador acerta o ritmo (velocidade) e o som
- * (volume) — um toque cada, sem números nem curvas. As escolhas são
+ * (volume) — um toque cada, sem curvas. As escolhas são
  * absolutas (não relativas): escolher 1,25× duas vezes não acelera duas
  * vezes — a velocidade sempre parte da origem do clipe. As legendas e
  * os tempos de fala acompanham sozinhas: ao mudar a velocidade, os
  * offsets dentro do beat são reescalados junto.
  *
- * Volume: três níveis (Baixo · Normal · Alto). A normalização é o
- * próprio nível aplicado a todos os clipes; o ducking é automático —
- * a música (clipes de áudio) fica sempre na metade do volume da voz,
- * para a fala ficar clara por cima dela.
+ * Volume: cinco porcentagens, com 100% mantendo o ganho original
+ * do vídeo. A trilha de áudio separada continua com metade desse ganho.
  */
 import { changeSpeed } from "./operations";
+import type { TrackType } from "./types";
 import {
   activeEpisode,
   type Episode,
@@ -23,12 +22,32 @@ import {
 export const SPEED_PRESETS = [0.75, 1, 1.25, 1.5, 2] as const;
 
 export const VOLUME_LEVELS = {
-  baixo: 0.6,
+  "50": 0.5,
+  "75": 0.75,
   normal: 1,
+  "125": 1.25,
+  "150": 1.5,
+  // IDs persistidos na versão anterior: abrir um projeto não remixa o áudio.
+  baixo: 0.6,
   alto: 1.4,
 } as const;
 
 export type VolumeLevel = keyof typeof VOLUME_LEVELS;
+export const VOLUME_PRESETS = ["50", "75", "normal", "125", "150"] as const;
+
+function volumeGain(level: VolumeLevel): number {
+  const gain = VOLUME_LEVELS[level];
+  return typeof gain === "number" ? gain : 1;
+}
+
+export function volumePercent(level: VolumeLevel = "normal"): number {
+  return Math.round(volumeGain(level) * 100);
+}
+
+export function volumeForClip(type: TrackType, level?: VolumeLevel): number {
+  if (level === undefined) return 1;
+  return volumeGain(level) * (type === "audio" ? 0.5 : 1);
+}
 
 /** A velocidade escolhida no episódio (undefined = ainda não escolhida). */
 export function episodeSpeed(episode: Episode): number | undefined {
@@ -102,7 +121,6 @@ export function applySpeed(story: Story, speed: number): Story {
  */
 export function applyVolumeLevel(story: Story, level: VolumeLevel): Story {
   const episode = activeEpisode(story);
-  const voice = VOLUME_LEVELS[level];
   return {
     ...story,
     episodes: story.episodes.map((e) => {
@@ -116,8 +134,7 @@ export function applyVolumeLevel(story: Story, level: VolumeLevel): Story {
             ...b,
             clip: {
               ...b.clip,
-              volume:
-                b.clip.type === "audio" ? voice * 0.5 : voice,
+              volume: volumeForClip(b.clip.type, level),
             },
           })),
         })),

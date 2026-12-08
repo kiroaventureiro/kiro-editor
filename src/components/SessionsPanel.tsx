@@ -34,7 +34,8 @@ import {
 } from "../editor/drycut";
 import {
   SPEED_PRESETS,
-  VOLUME_LEVELS,
+  VOLUME_PRESETS,
+  volumePercent,
   type VolumeLevel,
 } from "../editor/ritmo";
 import { presetById, presetsFor } from "../editor/exportPresets";
@@ -341,35 +342,28 @@ export default function SessionsPanel(props: SessionsPanelProps) {
 
       {session === "volume" && (
         <div className="session-body">
-          <div className="volume-levels" role="group" aria-label="Volume">
-            {(Object.keys(VOLUME_LEVELS) as VolumeLevel[]).map((level) => (
-              <button
-                key={level}
-                type="button"
-                aria-pressed={props.volumeLevel === level}
-                className={props.volumeLevel === level ? "active" : ""}
-                onClick={() => props.onVolumeChange(level)}
-              >
-                {level === "baixo"
-                  ? "Baixo"
-                  : level === "normal"
-                    ? "Normal"
-                    : "Alto"}
-              </button>
-            ))}
+          <div className="volume-levels" role="group" aria-label="Volume do vídeo">
+            {VOLUME_PRESETS.map((level) => {
+              const active = (props.volumeLevel ?? "normal") === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={active}
+                  className={active ? "active" : ""}
+                  onClick={() => props.onVolumeChange(level)}
+                >
+                  {volumePercent(level)}%
+                </button>
+              );
+            })}
           </div>
-          <p className="panel-tip">
-            {props.volumeLevel === "alto"
-              ? "A voz fica mais alta que a música."
-              : props.volumeLevel === "baixo"
-                ? "A voz fica mais baixa — a música acompanha."
-                : "A voz fica clara por cima da música. A música baixa sozinha durante a fala."}
+          <p className="panel-tip" role="status">
+            Volume do vídeo: {volumePercent(props.volumeLevel)}%{volumePercent(props.volumeLevel) === 100 ? " (original)." : "."}
           </p>
-          {props.volumeLevel !== undefined && (
-            <button className="primary" onClick={props.onReviewVideo}>
-              Ver o vídeo
-            </button>
-          )}
+          <button className="primary" onClick={props.onReviewVideo}>
+            Ver o vídeo
+          </button>
         </div>
       )}
 

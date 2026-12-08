@@ -134,7 +134,8 @@ import {
   applySpeed,
   applyVolumeLevel,
   episodeDurationAfterSpeed,
-  VOLUME_LEVELS,
+  volumeForClip,
+  volumePercent,
   type VolumeLevel,
 } from "./editor/ritmo";
 import { recordingFormat, renderVideo } from "./editor/engine";
@@ -842,6 +843,8 @@ export default function App() {
     const type = asset.type === "audio" ? "audio" : "video",
       id = crypto.randomUUID();
     const duration = asset.type === "image" ? 4 : asset.duration!;
+    const base = current.current.story ?? migrateLegacyProject(current.current);
+    const { story: withTarget, sceneId } = ensureImportTarget(base);
     const clip: Clip = {
       id,
       assetId: asset.id,
@@ -851,11 +854,9 @@ export default function App() {
       duration,
       sourceIn: 0,
       sourceOut: duration,
-      volume: 1,
+      volume: volumeForClip(type, activeEpisode(withTarget).volumeLevel),
       speed: 1,
     };
-    const base = current.current.story ?? migrateLegacyProject(current.current);
-    const { story: withTarget, sceneId } = ensureImportTarget(base);
     const kind =
       asset.type === "audio" ? "musica" : asset.type === "image" ? "reacao" : "fala";
     const result = addBeat(withTarget, sceneId, {
@@ -1376,7 +1377,7 @@ export default function App() {
     const s = current.current.story;
     return s ? episodeDurationAfterSpeed(s, speed) : 0;
   };
-  /** Volume: um nível — a música fica na metade da voz (ducking). */
+  /** Volume: ganho absoluto do vídeo; a trilha de áudio mantém metade dele. */
   const changeVolume = (level: VolumeLevel) => {
     editStory((s) => applyVolumeLevel(s, level));
   };
@@ -1686,7 +1687,7 @@ export default function App() {
           {stepFooter(2)}
         </>
       );
-    // Volume: um controle só — Baixo · Normal · Alto.
+    // Volume: cinco porcentagens com 100% no centro.
     if (i === 3)
       return (
         <>
@@ -1835,7 +1836,7 @@ export default function App() {
                   </p>
                 )}
                 {review.kind === "volume" && (
-                  <p className="review-volume">Volume do vídeo: {Math.round(VOLUME_LEVELS[episode?.volumeLevel ?? "normal"] * 100)}% do original</p>
+                  <p className="review-volume">Volume do vídeo: {volumePercent(episode?.volumeLevel)}% do original</p>
                 )}
                 <button className="primary" onClick={confirmReview}>
                   Aprovar e continuar

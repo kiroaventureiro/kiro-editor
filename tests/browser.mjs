@@ -130,7 +130,7 @@ try {
     .getByRole("button", { name: "Continuar para Volume", exact: true })
     .click();
   // Volume: Normal — a música continua mais baixa que a voz.
-  await page.getByRole("button", { name: "Normal", exact: true }).click();
+  await page.getByRole("button", { name: "100%", exact: true }).click();
   await page
     .getByRole("button", { name: "Ver o vídeo", exact: true })
     .first()
@@ -391,6 +391,33 @@ try {
     "Export has three scenes and audible audio through all six seconds",
     probe.format.duration,
   );
+  // Decode the exported waveform twice to verify the gain is in the
+  // actual downloaded file, not only in the review UI.
+  await page.keyboard.press("3");
+  await page.getByRole("button", { name: "150%", exact: true }).click();
+  await page.keyboard.press("6");
+  await openExport();
+  const boostedEvent = page.waitForEvent("download", { timeout: 90000 });
+  await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
+  const boostedPath = `${output}/volume-150.${file.split(".").at(-1)}`;
+  await (await boostedEvent).saveAs(boostedPath);
+  const boostedPCM = execFileSync("ffmpeg", [
+    "-v", "error", "-i", boostedPath, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1",
+  ]);
+  const rms = (samples) => {
+    let sum = 0;
+    let n = 0;
+    for (const [a, b] of [[.35, 1.65], [2.35, 3.65], [4.35, 5.65]]) {
+      for (let i = Math.round(a * 8000) * 4; i < Math.min(samples.length, Math.round(b * 8000) * 4); i += 4) {
+        sum += samples.readFloatLE(i) ** 2;
+        n++;
+      }
+    }
+    return Math.sqrt(sum / n);
+  };
+  const ratio = rms(boostedPCM) / rms(pcm);
+  assert.ok(ratio > 1.36 && ratio < 1.64, `150% export should measure roughly 1.5× the 100% waveform, got ${ratio}`);
+  console.log("150% export waveform ratio:", ratio.toFixed(3));
   // Cancellation must not create a false successful download.
   await openExport();
   await page.getByRole("button", { name: "Gerar e baixar vídeo" }).click();
@@ -425,7 +452,8 @@ try {
           "import auto-adds media to montage and advances to Corte seco",
           "dry cut proposes 0 cuts on constant tones, skip advances",
           "speed 1x keeps duration",
-          "volume Normal keeps audio",
+          "100% keeps the original video gain",
+          "150% export measures roughly 1.5× the 100% waveform",
           "SRT captions in Legendas step (step 5)",
           "scrub across three scenes in Cortes review overlay (native video)",
           "continuous playback",

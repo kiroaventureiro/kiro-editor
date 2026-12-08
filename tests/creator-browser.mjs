@@ -125,8 +125,20 @@ try {
 
   await step.getByRole("button", { name: "Continuar para Velocidade" }).click();
   await step.getByRole("button", { name: "Continuar para Volume" }).click();
-  for (const [label, percent, gain] of [["Baixo", 60, .6], ["Normal", 100, 1], ["Alto", 140, 1.4]]) {
-    await step.getByRole("button", { name: label, exact: true }).click();
+  const volume = step.getByRole("group", { name: "Volume do vídeo" });
+  assert.deepEqual(await volume.getByRole("button").allTextContents(), ["50%", "75%", "100%", "125%", "150%"]);
+  assert.equal(await volume.getByRole("button", {name:"100%", exact:true}).getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({width:320, height:568});
+  assert.equal(await volume.getByRole("button").evaluateAll(buttons => {
+    const rects = buttons.map(b => b.getBoundingClientRect());
+    return rects.length === 5 && rects.every(r => r.width >= 42 && r.height >= 44 && r.top === rects[0].top && r.right <= innerWidth);
+  }), true);
+  await page.setViewportSize({width:390, height:844});
+  for (const percent of [50, 75, 125, 150, 100]) {
+    const gain = percent / 100;
+    const button = volume.getByRole("button", { name: `${percent}%`, exact: true });
+    await button.click();
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
     await step.getByRole("button", { name: "Ver o vídeo", exact: true }).click();
     await review.getByText(`Volume do vídeo: ${percent}% do original`).waitFor();
     await page.evaluate(() => globalThis.kiroTestGains.length = 0);
@@ -246,7 +258,7 @@ try {
   assert.ok(manualRestored.story.cutLog.every(c => c.restored));
   console.log("Som contínuo sem proposta vazia; seleção, revisão e desfazer do corte manual validados.");
   assert.deepEqual(errors, []);
-  console.log("Revisão responsiva, ganhos 60/100/140%, corte aprovado/desfeito e backup validado.");
+  console.log("Revisão responsiva, ganhos 50/75/100/125/150%, corte aprovado/desfeito e backup validado.");
 } finally {
   await browser?.close();
   server.kill();

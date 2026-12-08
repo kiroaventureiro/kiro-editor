@@ -23,6 +23,7 @@
  * com a história guardada no campo opcional `project.story`.
  */
 import type { Clip, KiroProject, Track, TrackType } from "./types";
+import type { VolumeLevel } from "./ritmo";
 
 export type BeatKind =
   | "fala"
@@ -107,7 +108,7 @@ export interface Episode {
    *   fase, os outros vêm na Fase 2).
    */
   speed?: number;
-  volumeLevel?: "baixo" | "normal" | "alto";
+  volumeLevel?: VolumeLevel;
   dryCut?: {
     applied: boolean;
     removedSeconds: number;

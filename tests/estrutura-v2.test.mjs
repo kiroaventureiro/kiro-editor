@@ -220,7 +220,7 @@ test("velocidade: 1,25× encurta a duração e reescala fala e legenda — e 1×
   assert.equal(ritmo.episodeDurationAfterSpeed(s, 2), 5);
 });
 
-test("volume: Alto deixa a voz em 1,4× e a música na metade (0,7×); Baixo, 0,6× e 0,3×", () => {
+test("volume: cinco ganhos absolutos, música na metade e compatibilidade de projetos antigos", () => {
   const s = oneBeatStory();
   const ep = story.activeEpisode(s);
   ep.scenes[0].beats.push({
@@ -232,6 +232,16 @@ test("volume: Alto deixa a voz em 1,4× e a música na metade (0,7×); Baixo, 0,
     hook: false,
     clip: clip("c2", 10, 5, "audio", "m"),
   });
+  assert.deepEqual(ritmo.VOLUME_PRESETS.map(ritmo.volumePercent), [50, 75, 100, 125, 150]);
+  let adjusted = s;
+  for (const [level, gain] of [["150", 1.5], ["50", .5], ["125", 1.25], ["75", .75], ["normal", 1]]) {
+    adjusted = ritmo.applyVolumeLevel(adjusted, level);
+    const [video, music] = story.allBeats(adjusted);
+    assert.equal(video.clip.volume, gain);
+    assert.equal(music.clip.volume, gain * .5);
+    assert.equal(ritmo.volumeForClip("video", level), gain);
+  }
+  assert.equal(ritmo.volumeForClip("audio"), 1);
   const loud = ritmo.applyVolumeLevel(s, "alto");
   assert.equal(story.activeEpisode(loud).volumeLevel, "alto");
   const beats = story.allBeats(loud);
@@ -584,18 +594,18 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
     "aprovar a velocidade avança para Volume",
   );
 
-  // Volume: Alto — a linha do card mostra o resultado.
-  await clickVisibleButton(scope, /Alto/, "Alto");
+  // Volume: a opção máxima é 150%, e o cartão mostra o ganho ativo.
+  await clickVisibleButton(scope, /^150%$/, "150%");
   await waitFor(
-    () => /A voz fica mais alta que a música/.test(scope.textContent ?? ""),
-    "a linha do card mostra o resultado do volume Alto",
+    () => /Volume do vídeo: 150%/.test(scope.textContent ?? ""),
+    "a linha do card mostra o resultado do volume em 150%",
   );
   assert.equal(
     [...visibleCard(scope).querySelectorAll("button")]
-      .find((b) => /Alto/.test(b.textContent ?? ""))
+      .find((b) => /150%/.test(b.textContent ?? ""))
       ?.getAttribute("aria-pressed"),
     "true",
-    "o nível Alto está selecionado",
+    "150% está selecionado",
   );
   await clickVisibleButton(scope, /Ver o vídeo/, "Ver o vídeo");
   await waitFor(

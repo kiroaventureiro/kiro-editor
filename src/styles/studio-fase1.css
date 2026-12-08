@@ -1301,21 +1301,21 @@ body {
   color: #fff;
 }
 
-/* Volume: três níveis, mesmo padrão dos presets de velocidade. */
+/* Cinco porcentagens em uma linha, com 100% no centro. */
 .volume-levels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(4px, 1.5vw, 8px);
 }
 .volume-levels > button {
-  flex: 1 1 0;
-  min-width: 72px;
+  min-width: 0;
+  padding-inline: 0;
   min-height: 52px;
   border-radius: 14px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
   color: var(--ink);
-  font-size: 16px;
+  font-size: clamp(12px, 3.65vw, 16px);
   font-weight: 800;
   cursor: pointer;
 }
