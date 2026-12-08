@@ -9,6 +9,8 @@ export interface MediaAsset {
   thumbnail?: string;
   size?: number;
   peaks?: number[];
+  /** Oculto na biblioteca principal; bytes preservados para desfazer e restaurar cortes. */
+  archived?: boolean;
   /** Aviso de importação (ex.: HEVC pode não reproduzir bem) — não bloqueia. */
   warning?: string;
 }

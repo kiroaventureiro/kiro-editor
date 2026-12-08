@@ -65,6 +65,7 @@ export class Composition {
   private resources = new Map<string, Resource>();
   private gains = new Map<string, GainNode>();
   private pending = new Set<string>();
+  private wantsPlay = new Set<string>();
   private context?: AudioContext;
   private destination?: MediaStreamAudioDestinationNode;
   private disposed = false;
@@ -262,6 +263,10 @@ export class Composition {
       }
     return null;
   }
+  retryPlayback() {
+    this.failure = undefined;
+    this.abortStreak = 0;
+  }
   sync(time: number, playing: boolean) {
     if (this.failure) throw this.failure;
     this.targetTime = time;
@@ -280,7 +285,11 @@ export class Composition {
           media.volume = audible
             ? clamp(effectiveVolume(c), 0, 1) * envelope(c, time)
             : 0;
-        if (!active || !playing) media.pause();
+        if (active && playing) this.wantsPlay.add(c.id);
+        else {
+          this.wantsPlay.delete(c.id);
+          media.pause();
+        }
         if (!active) continue;
         const target = clamp(
           (c.sourceIn ?? 0) + (time - c.start) * (c.speed ?? 1),
@@ -309,6 +318,7 @@ export class Composition {
               this.abortStreak = 0;
             })
             .catch((e: Error) => {
+              if (this.disposed || !this.wantsPlay.has(c.id)) return;
               // AbortError é o play interrompido por um seek — acontece
               // no iOS quando busca e play brigam. Só vira erro visível
               // depois de 3 aborts seguidos, com orientação para tentar
@@ -433,6 +443,7 @@ export class Composition {
     }
   }
   pause() {
+    this.wantsPlay.clear();
     for (const r of this.resources.values())
       if (r instanceof HTMLMediaElement) r.pause();
   }
@@ -586,12 +597,15 @@ export async function renderVideo(
       frame = requestAnimationFrame(tick);
     });
     if (signal.aborted) throw abortError();
+    const empty = () => new Error("O navegador não gerou um vídeo. Tente exportar novamente ou usar outro navegador.");
     let blob = new Blob(chunks, { type: format.mime });
+    if (!blob.size) throw empty();
     if (format.extension === "webm") {
       const { default: fixDuration } = await import("fix-webm-duration");
       blob = await fixDuration(blob, duration * 1000, { logger: false });
     }
     if (signal.aborted) throw abortError();
+    if (!blob.size) throw empty();
     onProgress(100);
     return { blob, extension: format.extension };
   } finally {

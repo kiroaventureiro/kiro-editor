@@ -1,17 +1,4 @@
-/**
- * Exclusão de mídia (Fase 1 — revisão do assistente, 2026-12-06).
- *
- * Até aqui só existia `deleteMedia` no storage — e ele só era usado ao
- * apagar um projeto inteiro. Excluir um clipe na timeline cortava o beat
- * (ia para o registro de cortes), mas o arquivo continuava na biblioteca
- * sem nenhum caminho para sair de lá.
- *
- * Estes helpers são puros: dado o projeto, dizem quais clipes (e quais
- * beats da história) usam um asset, e se ele pode sair direto ou se está
- * em uso na montagem. A exclusão em si vive no App: sem uso, remove o
- * asset e apaga o blob; em uso, corta os beats (via `removeBeat`, que vai
- * para o registro de cortes e é reversível) e depois exclui o asset.
- */
+/** References to a media file across the active timeline and all story episodes. */
 import type { KiroProject } from "./types";
 
 export interface AssetUsage {
@@ -42,11 +29,7 @@ export function assetUsage(
   return { assetId, clipIds, beatIds };
 }
 
-/**
- * Pode excluir direto? `inUse` é falso quando nenhum clipe da timeline
- * usa o asset — aí a exclusão é só tirar da biblioteca e apagar o blob.
- * Quando está em uso, a exclusão precisa cortar os beats primeiro.
- */
+/** Does removing the asset from the library also affect the montage? */
 export function canDeleteAsset(
   project: KiroProject,
   assetId: string,

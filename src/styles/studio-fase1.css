@@ -1085,12 +1085,18 @@ body {
   box-shadow: 0 12px 28px rgba(255, 106, 0, 0.35);
 }
 .notice {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: auto;
+  pointer-events: none;
   background: var(--glass-bg-strong);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid var(--glass-border);
   color: #fff;
   box-shadow: var(--glass-shadow);
+}
+.notice button {
+  pointer-events: auto;
 }
 
 @media (max-width: 640px) {
@@ -1389,4 +1395,16 @@ body {
   background: transparent;
   border: 1px solid var(--glass-border);
   color: var(--ink);
+}
+
+
+.wizard-save-indicator {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  top: max(5px, env(safe-area-inset-top));
+  z-index: 2;
+  pointer-events: none;
+  color: #e0d9ef;
+  font-size: 10px;
+  letter-spacing: .01em;
 }

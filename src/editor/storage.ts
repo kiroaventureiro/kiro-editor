@@ -68,6 +68,23 @@ export async function saveProject(p: KiroProject) {
   await run("projects", "readwrite", (s) => s.put(cleanProject(p)));
   localStorage.setItem(LAST, p.id);
 }
+/** Install all media and their project together; a quota error rolls back the whole copy. */
+export async function saveProjectWithMedia(p: KiroProject, blobs: ReadonlyMap<string, Blob>) {
+  const database = await db();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(["media", "projects"], "readwrite");
+    const media = transaction.objectStore("media");
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error("Não foi possível guardar a cópia neste navegador."));
+    try {
+      for (const [id, blob] of blobs) media.add(blob, id);
+      transaction.objectStore("projects").add(cleanProject(p));
+    } catch (e) {
+      transaction.abort();
+      reject(e);
+    }
+  });
+}
 export async function putMedia(id: string, file: Blob) {
   await run("media", "readwrite", (s) => s.put(file, id));
   if (urls.has(id)) URL.revokeObjectURL(urls.get(id)!);
@@ -89,13 +106,31 @@ export async function deleteMedia(id: string): Promise<void> {
   }
 }
 export async function deleteProject(id: string): Promise<void> {
-  const p = await run<KiroProject | undefined>("projects", "readonly", (s) =>
-    s.get(id),
-  );
-  await run("projects", "readwrite", (s) => s.delete(id));
-  if (p)
-    for (const a of p.assets)
-      await deleteMedia(a.id).catch(() => {});
+  const database = await db();
+  // A legacy edit copy may share media IDs. Check references and remove the
+  // project in one transaction so a saved sibling never loses its original.
+  const removed = await new Promise<string[]>((resolve, reject) => {
+    const transaction = database.transaction(["projects", "media"], "readwrite");
+    const projects = transaction.objectStore("projects");
+    const media = transaction.objectStore("media");
+    const request = projects.getAll();
+    let orphanIds: string[] = [];
+    request.onsuccess = () => {
+      const saved: KiroProject[] = request.result;
+      const referenced = new Set(saved.filter((p) => p.id !== id).flatMap((p) => p.assets.map((a) => a.id)));
+      orphanIds = (saved.find((p) => p.id === id)?.assets ?? [])
+        .map((a) => a.id).filter((assetId) => !referenced.has(assetId));
+      projects.delete(id);
+      for (const assetId of orphanIds) media.delete(assetId);
+    };
+    transaction.oncomplete = () => resolve(orphanIds);
+    transaction.onabort = () => reject(transaction.error ?? new Error("Não foi possível excluir o projeto."));
+  });
+  for (const assetId of removed) {
+    const url = urls.get(assetId);
+    if (url) URL.revokeObjectURL(url);
+    urls.delete(assetId);
+  }
   if (localStorage.getItem(LAST) === id) localStorage.removeItem(LAST);
 }
 export async function hydrate(p: KiroProject): Promise<KiroProject> {
@@ -278,7 +313,7 @@ export function hevcWarningFor(
           .createElement("video")
           .canPlayType('video/mp4; codecs="hvc1.1.6.L123.00"') !== "";
   if (plays) return null;
-  return "Este vídeo é HEVC (.mov) e pode não reproduzir bem neste aparelho — prefira MP4 (H.264).";
+  return "Este arquivo .mov pode usar HEVC e não reproduzir bem neste aparelho — prefira MP4 (H.264).";
 }
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
@@ -290,16 +325,24 @@ export function download(blob: Blob, name: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+const mediaByExtension: Record<string, MediaAsset["type"]> = {
+  mov: "video", mp4: "video", m4v: "video", webm: "video", mkv: "video",
+  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", ogg: "audio", flac: "audio",
+  png: "image", jpg: "image", jpeg: "image", webp: "image", gif: "image", avif: "image", heic: "image",
+};
+export function mediaTypeFor(file: Pick<File, "name" | "type">): MediaAsset["type"] | undefined {
+  const mime = file.type.trim().toLowerCase();
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime && mime !== "application/octet-stream" && mime !== "binary/octet-stream") return;
+  const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+  return extension && Object.hasOwn(mediaByExtension, extension) ? mediaByExtension[extension] : undefined;
+}
 export async function inspectFile(
   file: File,
 ): Promise<Omit<MediaAsset, "id" | "path">> {
-  const type = file.type.startsWith("image/")
-    ? "image"
-    : file.type.startsWith("video/")
-      ? "video"
-      : file.type.startsWith("audio/")
-        ? "audio"
-        : undefined;
+  const type = mediaTypeFor(file);
   if (!type) throw new Error(`${file.name}: formato não reconhecido.`);
   const url = URL.createObjectURL(file);
   try {

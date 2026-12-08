@@ -122,8 +122,7 @@ import {
   analyzeVideoAudio,
   applyDryCut,
   DEFAULT_DRY_CUT_OPTIONS,
-  proposeDryCut,
-  speechSpansFromBeat,
+  proposeDryCutForBeat,
   type DryCutOptions,
   type DryCutProposal,
 } from "./editor/drycut";
@@ -134,6 +133,7 @@ import {
   type VolumeLevel,
 } from "./editor/ritmo";
 import { recordingFormat, renderVideo } from "./editor/engine";
+import { buildProjectBackup, openProjectBackup } from "./editor/backup";
 
 const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[] = [
   { value: "9:16", label: "Reels / Shorts · 9:16" },
@@ -156,6 +156,10 @@ const WIZARD_STEPS = [
   { id: "publicacao", label: "Publicação" },
 ] as const;
 
+function resumeKey(p: KiroProject) {
+  return `kiro-editor-step:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
+}
+
 export default function App() {
   const [history, dispatch] = useReducer(historyReducer, undefined, () => ({
     present: createEmptyProject(),
@@ -171,6 +175,7 @@ export default function App() {
     [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState("");
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "error">("saved");
   const [projects, setProjects] = useState<KiroProject[] | null>(null),
     [exportOpen, setExportOpen] = useState(false),
     [resolution, setResolution] = useState(720),
@@ -211,12 +216,16 @@ export default function App() {
       | {
           kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas";
           draftStory: Story | null;
+          sourceStory?: Story;
+          actualCut?: { seconds: number; count: number };
         }
     >(null);
   const abort = useRef<AbortController | null>(null),
     dirty = useRef(false),
     ready = useRef(false),
-    saveChain = useRef(Promise.resolve());
+    saveChain = useRef(Promise.resolve()),
+    repairInput = useRef<HTMLInputElement>(null),
+    repairAssetId = useRef<string | null>(null);
   const exporting = progress !== null;
   const selectedClip = project.tracks
     .flatMap((t) => t.clips)
@@ -230,6 +239,11 @@ export default function App() {
     visiblePresets.find((p) => p.id === presetId) ?? visiblePresets[0];
   const story = project.story;
   const episode = story ? activeEpisode(story) : null;
+  const stepKey = resumeKey(project);
+  useEffect(() => {
+    if (!loaded || screen !== "wizard") return;
+    try { localStorage.setItem(stepKey, String(step)); } catch { /* Storage can be unavailable. */ }
+  }, [loaded, screen, step, stepKey]);
   const storyErrors = story
     ? checkStory(story).filter((i) => i.level === "erro").length
     : 0;
@@ -237,8 +251,10 @@ export default function App() {
   // excluir da biblioteca (0 = pode sair direto).
   const usageCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const a of project.assets)
-      counts[a.id] = assetUsage(project, a.id).clipIds.length;
+    for (const a of project.assets) {
+      const usage = assetUsage(project, a.id);
+      counts[a.id] = usage.clipIds.length;
+    }
     return counts;
   }, [project]);
   const enqueueSave = useCallback((p: KiroProject) => {
@@ -279,19 +295,23 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return;
     dirty.current = true;
+    setSaveState("saving");
     const id = setTimeout(() => {
       void enqueueSave(project)
         .then(() => {
           if (current.current === project) {
             dirty.current = false;
+            setSaveState("saved");
           }
         })
         .catch((e: Error) => {
+          if (current.current !== project) return;
+          setSaveState("error");
           setNotice(
             `Armazenamento indisponível ou cheio. Baixe uma cópia do projeto. ${e.message}`,
           );
         });
-    }, 450);
+    }, 180);
     return () => clearTimeout(id);
   }, [project, loaded, enqueueSave]);
   useEffect(() => {
@@ -301,14 +321,16 @@ export default function App() {
         e.returnValue = "";
       }
     };
-    const hidden = () => {
-      if (document.hidden && ready.current && dirty.current)
-        void enqueueSave(current.current).catch(() => {});
+    const flush = () => {
+      if (ready.current && dirty.current) void enqueueSave(current.current).catch(() => {});
     };
+    const hidden = () => { if (document.hidden) flush(); };
     window.addEventListener("beforeunload", unload);
+    window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [enqueueSave]);
@@ -317,6 +339,8 @@ export default function App() {
     if (next === current.current) return;
     const stamped = { ...next, updatedAt: new Date().toISOString() };
     current.current = stamped;
+    dirty.current = true;
+    setSaveState("saving");
     dispatch({ type: "edit", project: stamped });
   };
   /**
@@ -378,7 +402,14 @@ export default function App() {
     setSelectedBeatId((id) => (id === beatId ? null : id));
   };
   const restoreCutEntry = (cutId: string) => {
-    editStory((s) => restoreCut(s, cutId));
+    edit((p) => {
+      if (!p.story) return p;
+      const assetId = p.story.cutLog.find((cut) => cut.id === cutId)?.beat.clip.assetId;
+      const story = restoreCut(p.story, cutId);
+      if (story === p.story) return p;
+      const next = applyStoryToProject(p, story);
+      return { ...next, assets: next.assets.map((a) => a.id === assetId ? { ...a, archived: false } : a) };
+    });
   };
   const selectBeat = (beatId: string) => {
     const story = current.current.story;
@@ -647,6 +678,20 @@ export default function App() {
     }
   };
 
+  const backupCurrentProject = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const p = current.current;
+      const backup = await buildProjectBackup(p);
+      download(backup, `${safeName(p.name)}.kiroproj`);
+      setNotice("Cópia completa baixada, com edição e mídias. Guarde o arquivo para abrir em outro navegador.");
+    } catch (e) {
+      setNotice(error(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   // Assistente — navegação entre os passos.
   const goStep = (n: number) => {
     setExportConfirm(false);
@@ -813,155 +858,127 @@ export default function App() {
     if (!files?.length || busy) return;
     setBusy(true);
     setPlaying(false);
-    const imported: MediaAsset[] = [],
-      failures: string[] = [];
-    for (const file of Array.from(files)) {
-      try {
-        const info = await inspectFile(file),
-          id = crypto.randomUUID(),
-          path = await putMedia(id, file);
-        imported.push({ ...info, id, path });
-      } catch (e) {
-        failures.push(error(e));
-      }
-    }
-    const notAdded: MediaAsset[] = [];
-    if (imported.length) {
-      // Importou, já está na montagem (2026-12-06): o vídeo entra como
-      // beat na última cena — primeiro clipe/beat, quando é o primeiro
-      // arquivo — e o fluxo já segue para a edição (passo Corte seco).
-      // Não existe mais "selecionar o vídeo" depois de importar: quem
-      // importa, já está editando. O botão "+" da biblioteca saiu junto.
-      // Regressão 2026-12-07: o add é verificado — se o vídeo não entrar
-      // na montagem, o aviso diz isso em vez de anunciar sucesso, e o
-      // fluxo só avança para Corte seco quando pelo menos um vídeo entrou.
-      // Correção 2026-12-07 (prévia que não carrega): depois de guardar,
-      // confere se o blob voltou legível do IndexedDB — se o arquivo não
-      // foi salvo direito, quem importa fica sabendo na hora, em vez de
-      // descobrir só na prévia preta.
-      edit((p) => ({ ...p, assets: [...p.assets, ...imported] }));
-      for (const asset of imported) {
-        const saved = await getMediaBlob(asset.id);
-        if (!saved || saved.size === 0) {
-          failures.push(
-            `"${asset.name}" não foi salvo neste navegador — importe de novo.`,
-          );
-          notAdded.push(asset);
-          continue;
+    const added: MediaAsset[] = [];
+    const failures: string[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        let id: string | undefined;
+        try {
+          const info = await inspectFile(file);
+          const assetId = id = crypto.randomUUID();
+          const path = await putMedia(assetId, file);
+          const saved = await getMediaBlob(assetId);
+          if (!saved || saved.size !== file.size || saved.size === 0)
+            throw new Error(`"${file.name}" não foi salvo por inteiro neste navegador.`);
+          const asset = { ...info, id: assetId, path };
+          edit((p) => ({ ...p, assets: [...p.assets, asset] }));
+          if (!add(asset)) throw new Error(`"${file.name}" não entrou na montagem.`);
+          added.push(asset);
+        } catch (e) {
+          failures.push(error(e));
+          if (id) {
+            // Preserve a blob already referenced by an edit, even on an unexpected error.
+            const failedId = id;
+            if (!assetUsage(current.current, failedId).clipIds.length) {
+              edit((p) => p.assets.some((a) => a.id === failedId)
+                ? { ...p, assets: p.assets.filter((a) => a.id !== failedId) }
+                : p);
+              await deleteMedia(failedId).catch(() => {});
+            }
+          }
         }
-        if (!add(asset)) notAdded.push(asset);
       }
-      if (notAdded.length < imported.length) {
-        // Vídeo novo → a análise do corte seco recomeça do zero.
+      if (added.length) {
         setDryCut(null);
+        setDryCutEnergy(null);
         dryCutRun.current = null;
         setScreen("wizard");
         setStep(1);
       }
+      const parts: string[] = [];
+      if (added.length === 1)
+        parts.push(`"${added[0].name}" importado e já na montagem — vamos tirar os silêncios.`);
+      else if (added.length > 1)
+        parts.push(`${added.length} arquivos importados e já na montagem — vamos tirar os silêncios.`);
+      if (failures.length)
+        parts.push(`Não foi possível importar ${failures.length} arquivo(s): ${failures.join(" ")}`);
+      parts.push(...new Set(added.flatMap((a) => a.warning ? [a.warning] : [])));
+      setNotice(parts.join(" "));
+    } finally {
+      setBusy(false);
     }
-    // Aviso do App: a confirmação de sucesso nunca some — o aviso HEVC
-    // (e as falhas) se SOMAM a ela. Antes, importar um .mov num aparelho
-    // sem suporte a HEVC trocava "importado e já na montagem" só pelo
-    // aviso, e o usuário ficava sem confirmação de que o vídeo entrou.
-    const addedAssets = imported.filter((a) => !notAdded.includes(a));
-    const parts: string[] = [];
-    if (addedAssets.length === 1)
-      parts.push(
-        `"${addedAssets[0].name}" importado e já na montagem — vamos tirar os silêncios.`,
-      );
-    else if (addedAssets.length > 1)
-      parts.push(
-        `${addedAssets.length} arquivos importados e já na montagem — vamos tirar os silêncios.`,
-      );
-    if (notAdded.length)
-      parts.push(
-        `Não foi possível colocar na montagem: ${notAdded.map((a) => a.name).join(", ")}. Importe de novo.`,
-      );
-    if (failures.length)
-      parts.push(
-        `Não foi possível importar ${failures.length} arquivo(s): ${failures.join(" ")}`,
-      );
-    for (const w of new Set(
-      imported.map((a) => a.warning).filter((w): w is string => Boolean(w)),
-    ))
-      parts.push(w);
-    setNotice(parts.join(" "));
-    setBusy(false);
     void navigator.storage?.persist?.().catch(() => {});
   };
-  /**
-   * Revisão do assistente (2026-12-06) — excluir o vídeo da biblioteca.
-   * Sem uso: tira o asset do projeto e apaga o blob. Em uso (a
-   * confirmação no card já perguntou): corta os beats que usam ele via
-   * `removeBeat` — vão para o registro de cortes, reversível com
-   * Restaurar — e depois exclui o asset.
-   */
-  const deleteAsset = (asset: MediaAsset, removeFromTimeline: boolean) => {
-    const usage = assetUsage(current.current, asset.id);
-    if (usage.clipIds.length > 0 && !removeFromTimeline) return;
+  const archiveAsset = (asset: MediaAsset, removeFromTimeline: boolean) => {
+    const p = current.current;
+    const usage = assetUsage(p, asset.id);
+    if ((usage.clipIds.length || usage.beatIds.length) && !removeFromTimeline) return;
     const warnings: string[] = [];
-    if (usage.beatIds.length > 0 && current.current.story) {
-      let nextStory = current.current.story;
+    let next = p;
+    if (p.story && usage.beatIds.length) {
+      let story = p.story;
       for (const beatId of usage.beatIds) {
-        const result = removeBeat(nextStory, beatId, {
+        const result = removeBeat(story, beatId, {
           confirmRequired: true,
           confirmHook: true,
-          reason: "Vídeo excluído da biblioteca",
+          reason: "Mídia arquivada",
         });
-        if (!result.removed) continue;
-        nextStory = result.story;
+        if (!result.removed) return;
+        story = result.story;
         warnings.push(...result.warnings);
       }
-      edit((p) => ({
-        ...applyStoryToProject(p, nextStory),
-        assets: p.assets.filter((a) => a.id !== asset.id),
-      }));
-    } else if (usage.clipIds.length > 0) {
-      edit((p) => ({
-        ...removeClips(p, usage.clipIds, false),
-        assets: p.assets.filter((a) => a.id !== asset.id),
-      }));
-    } else {
-      edit((p) => ({
-        ...p,
-        assets: p.assets.filter((a) => a.id !== asset.id),
-      }));
+      next = applyStoryToProject(p, story);
+    } else if (usage.clipIds.length) {
+      next = removeClips(p, usage.clipIds, false);
     }
+    // The original must still exist after reloading to make cut restoration real.
+    edit(() => ({
+      ...next,
+      assets: next.assets.map((a) => a.id === asset.id ? { ...a, archived: true } : a),
+    }));
     setSelected([]);
     setSelectedBeatId(null);
-    void deleteMedia(asset.id).catch(() => {});
-    setNotice(
-      `"${asset.name}" excluído da biblioteca.` +
-        (warnings.length ? ` ${warnings.join(" ")}` : ""),
-    );
+    setNotice(`"${asset.name}" arquivado. O original ficou salvo neste navegador.` +
+      (warnings.length ? ` ${warnings.join(" ")}` : ""));
+  };
+  const unarchiveAsset = (id: string) => {
+    edit((p) => ({ ...p, assets: p.assets.map((a) => a.id === id ? { ...a, archived: false } : a) }));
+    setNotice("Arquivo voltou à biblioteca. A montagem não foi alterada.");
   };
   const relink = async (id: string, file: File) => {
     setBusy(true);
     try {
-      const old = current.current.assets.find((a) => a.id === id)!;
+      const p = current.current;
+      const old = p.assets.find((a) => a.id === id);
+      if (!old) throw new Error("Este arquivo não pertence ao projeto aberto.");
       const info = await inspectFile(file);
       if (info.type !== old.type)
         throw new Error("Escolha um arquivo do mesmo tipo.");
-      const required = current.current.tracks
-        .flatMap((t) => t.clips)
-        .filter((c) => c.assetId === id)
-        .reduce(
-          (n, c) =>
-            Math.max(n, (c.sourceIn ?? 0) + c.duration * (c.speed ?? 1)),
-          0,
-        );
+      const used = [
+        ...p.tracks.flatMap((t) => t.clips),
+        ...(p.story?.episodes.flatMap((ep) => ep.scenes.flatMap((sc) => sc.beats.map((b) => b.clip))) ?? []),
+        ...(p.story?.cutLog.filter((c) => !c.restored).map((c) => c.beat.clip) ?? []),
+      ];
+      const required = used.filter((c) => c.assetId === id).reduce(
+        (n, c) => Math.max(n, (c.sourceIn ?? 0) + c.duration * (c.speed ?? 1)), 0,
+      );
       if (info.duration !== undefined && info.duration + 0.01 < required)
         throw new Error(
           "O arquivo é mais curto que os trechos usados na edição.",
         );
+      if (current.current.id !== p.id) throw new Error("Abra o projeto original para reconectar a mídia.");
       const path = await putMedia(id, file);
+      setDryCut(null);
+      setDryCutEnergy(null);
+      dryCutRun.current = null;
+      setReview((r) => r?.kind === "corte-seco" ? null : r);
       edit((p) => ({
         ...p,
         assets: p.assets.map((a) =>
-          a.id === id ? { ...a, ...info, path } : a,
+          a.id === id ? { ...a, ...info, warning: info.warning, path } : a,
         ),
       }));
-      setNotice("Mídia reconectada.");
+      setNotice("Mídia reconectada. Seus cortes e legendas foram preservados.");
     } catch (e) {
       setNotice(error(e));
     } finally {
@@ -983,10 +1000,17 @@ export default function App() {
     dispatch({ type: "load", project: withStory });
     setProjects(null);
     setPresetId(defaultPresetFor(withStory.settings).id);
-    // Retoma onde parou: com beats, direto no Corte seco; vazio, na Importação.
     const beats = withStory.story ? allBeats(withStory.story).length : 0;
+    let destination = beats ? 1 : 0;
+    if (beats) {
+      try {
+        const saved = localStorage.getItem(resumeKey(withStory));
+        const n = saved === null ? Number.NaN : Number(saved);
+        if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
+      } catch { /* The safe fallback starts with Corte seco. */ }
+    }
     setScreen("wizard");
-    setStep(beats ? 1 : 0);
+    setStep(destination);
   };
   /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
   const newEpisode = () => {
@@ -1017,16 +1041,25 @@ export default function App() {
       .catch((e) => setNotice(error(e)));
   };
   const openFile = async (file?: File) => {
-    if (!file) return;
+    if (!file || busy) return;
+    setBusy(true);
     try {
-      if (file.size > 20 * 1024 * 1024)
+      const complete = file.name.toLowerCase().endsWith(".kiroproj");
+      if (!complete && file.size > 20 * 1024 * 1024)
         throw new Error("O arquivo de edição deve ter no máximo 20 MB.");
-      const p = await hydrate(validateProject(JSON.parse(await file.text())));
-      p.id = crypto.randomUUID();
+      const p = complete
+        ? await openProjectBackup(file)
+        : await hydrate(validateProject(JSON.parse(await file.text())));
+      if (!complete) p.id = crypto.randomUUID();
       await switchProject(ensureStory(p));
-      setNotice("Cópia aberta. Reconecte os arquivos que estiverem ausentes.");
+      await enqueueSave(current.current);
+      setNotice(complete
+        ? "Cópia completa aberta com as mídias e sem alterar o projeto original."
+        : "Cópia aberta. Reconecte os arquivos que estiverem ausentes.");
     } catch (e) {
       setNotice(error(e));
+    } finally {
+      setBusy(false);
     }
   };
   /**
@@ -1078,6 +1111,17 @@ export default function App() {
     if (screen !== "wizard" || step !== 1 || dryCut || !story) return;
     const beat = firstVideoBeat();
     if (!beat || dryCutRun.current === beat.id) return;
+    const episode = activeEpisode(story);
+    if (episode.dryCut?.applied) {
+      const actual = episode.dryCut;
+      const newDuration = episodeDuration(story);
+      setDryCut({
+        status: "applied", options: DEFAULT_DRY_CUT_OPTIONS,
+        proposal: { beatId: beat.id, cuts: [], originalDuration: newDuration + actual.removedSeconds,
+          newDuration, removedSeconds: actual.removedSeconds, silenceCount: actual.silenceCount },
+      });
+      return;
+    }
     dryCutRun.current = beat.id;
     setDryCut({ status: "working", options: DEFAULT_DRY_CUT_OPTIONS });
     // Sem flag `alive` de limpeza: o efeito re-roda a cada edição da
@@ -1093,14 +1137,13 @@ export default function App() {
           );
         const analysis = await analyzeVideoAudio(blob);
         if (dryCutRun.current !== beat.id) return;
-        const proposal = proposeDryCut(
-          beat.id,
-          beat.clip.duration,
-          analysis.energy,
-          analysis.windowSeconds,
-          speechSpansFromBeat(beat),
-          DEFAULT_DRY_CUT_OPTIONS,
-        );
+        const active = firstVideoBeat();
+        if (!active || active.id !== beat.id || active.clip.assetId !== beat.clip.assetId) {
+          dryCutRun.current = null;
+          setDryCut(null);
+          return;
+        }
+        const proposal = proposeDryCutForBeat(active, analysis.energy, analysis.windowSeconds);
         setDryCutEnergy({
           energy: analysis.energy,
           windowSeconds: analysis.windowSeconds,
@@ -1146,7 +1189,10 @@ export default function App() {
     const result = applyDryCut(s, proposal);
     setTime(0);
     setPlaying(false);
-    setReview({ kind: "corte-seco", draftStory: result.story });
+    setReview({
+      kind: "corte-seco", draftStory: result.story, sourceStory: s,
+      actualCut: { count: result.applied.length, seconds: Math.max(0, episodeDuration(s) - episodeDuration(result.story)) },
+    });
   };
   /** Abrir a revisão em tela cheia do vídeo como está agora. */
   const openReview = (
@@ -1160,18 +1206,25 @@ export default function App() {
   const confirmReview = () => {
     if (!review) return;
     if (review.kind === "corte-seco" && review.draftStory) {
-      const proposal = dryCut?.proposal;
-      edit((p) => applyStoryToProject(p, review.draftStory!));
-      if (proposal)
-        updateEpisodeFields({
-          dryCut: {
-            applied: true,
-            removedSeconds: proposal.removedSeconds,
-            silenceCount: proposal.silenceCount,
-            at: new Date().toISOString(),
-          },
-        });
-      setDryCut((d) => (d ? { ...d, status: "applied" } : d));
+      if (current.current.story !== review.sourceStory) {
+        setReview(null);
+        setPlaying(false);
+        setNotice("A montagem mudou. Reveja a proposta antes de aprovar.");
+        return;
+      }
+      const draft = review.draftStory;
+      const actual = review.actualCut;
+      const episodeId = draft.activeEpisodeId;
+      edit((p) => applyStoryToProject(p, {
+        ...draft,
+        episodes: draft.episodes.map((ep) => ep.id === episodeId ? {
+          ...ep, dryCut: {
+            applied: Boolean(actual?.count), removedSeconds: actual?.seconds ?? 0,
+            silenceCount: actual?.count ?? 0, at: new Date().toISOString(),
+          }
+        } : ep)
+      }));
+      setDryCut((d) => d ? { ...d, status: actual?.count ? "applied" : "skipped" } : d);
     }
     setReview(null);
     setPlaying(false);
@@ -1183,13 +1236,16 @@ export default function App() {
     const s = current.current.story;
     if (!s) return;
     let next = s;
+    const sceneIds = new Set(activeEpisode(s).scenes.map((sc) => sc.id));
     for (const rec of s.cutLog.filter(
-      (c) => !c.restored && c.reason?.startsWith("Corte seco:"),
-    ))
+      (c) => sceneIds.has(c.sceneId) && !c.restored && c.reason?.startsWith("Corte seco:"),
+    ).reverse())
       next = restoreCut(next, rec.id);
     edit((p) => applyStoryToProject(p, next));
     updateEpisodeFields({ dryCut: null });
-    setDryCut((d) => (d ? { ...d, status: "proposed" } : d));
+    dryCutRun.current = null;
+    setDryCutEnergy(null);
+    setDryCut(null);
   };
   /** Recalcular a proposta com as opções do "Avançado". */
   const reproposeDryCut = (opts: DryCutOptions) => {
@@ -1198,14 +1254,7 @@ export default function App() {
     if (!s || !energy) return;
     const beat = findBeat(s, energy.beatId)?.beat;
     if (!beat) return;
-    const proposal = proposeDryCut(
-      beat.id,
-      beat.clip.duration,
-      energy.energy,
-      energy.windowSeconds,
-      speechSpansFromBeat(beat),
-      opts,
-    );
+    const proposal = proposeDryCutForBeat(beat, energy.energy, energy.windowSeconds, opts);
     setDryCut({ status: "proposed", proposal, options: opts });
   };
   /** Velocidade: um toque, absoluta — as legendas acompanham sozinhas. */
@@ -1243,23 +1292,14 @@ export default function App() {
       ),
     }));
   };
-  /**
-   * Correção 2026-12-07 (prévia que não carrega): excluir o arquivo com
-   * problema e voltar para a Importação, para importar de novo — um
-   * caminho limpo, em vez de uma prévia preta morta com só um erro.
-   */
   const repairMedia = (assetId: string) => {
     const asset = current.current.assets.find((a) => a.id === assetId);
-    if (!asset) return;
-    setReview(null);
+    const input = repairInput.current;
+    if (!asset || !input || busy) return;
     setPlaying(false);
-    setDryCut(null);
-    dryCutRun.current = null;
-    deleteAsset(asset, true);
-    goStep(0);
-    setNotice(
-      `"${asset.name}" excluído. Importe o arquivo de novo para continuar editando.`,
-    );
+    repairAssetId.current = asset.id;
+    input.accept = `${asset.type}/*${asset.type === "video" ? ",.mov,.mp4,.m4v" : ""}`;
+    input.click();
   };
   const exportVideo = async () => {
     setPlaying(false);
@@ -1498,8 +1538,13 @@ export default function App() {
             onImport={importFiles}
             onRelink={relink}
             busy={busy}
-            onDeleteAsset={deleteAsset}
+            onDeleteAsset={archiveAsset}
+            onUnarchiveAsset={unarchiveAsset}
             assetUsageCount={(id) => usageCounts[id] ?? 0}
+            assetOverallCount={(id) => {
+              const usage = assetUsage(project, id);
+              return Math.max(usage.clipIds.length, usage.beatIds.length);
+            }}
           />
           {stepFooter(0)}
         </>
@@ -1607,7 +1652,12 @@ export default function App() {
 
   if (!loaded) return <div className="loading">Abrindo seu estúdio…</div>;
   return (
-    <div className="wizard-shell">
+    <div className="wizard-shell" data-save-state={saveState}>
+      {screen === "wizard" && !review && project.assets.length > 0 && (
+        <span className="wizard-save-indicator" role="status">
+          {saveState === "saving" ? "Salvando…" : saveState === "error" ? "Edição não salva" : "Salvo neste aparelho"}
+        </span>
+      )}
       <main className="wizard-main" inert={exportOpen || !!projects || busy}>
         <div
           className={`wizard-landing ${screen === "landing" ? "" : "wizard-hidden"}`}
@@ -1686,6 +1736,15 @@ export default function App() {
           </div>
         )}
       </main>
+      <input ref={repairInput} type="file" hidden aria-label="Reconectar mídia da prévia"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          const id = repairAssetId.current;
+          e.currentTarget.value = "";
+          repairAssetId.current = null;
+          if (file && id) void relink(id, file);
+        }}
+      />
       {notice && (
         <div className="notice" role="status">
           <span>{notice}</span>
@@ -1712,15 +1771,23 @@ export default function App() {
               </button>
             </div>
             <p>Projetos e mídias salvos neste navegador.</p>
+            <button type="button" disabled={busy} onClick={() => void backupCurrentProject()}>
+              <Download size={16} /> Baixar projeto com mídias
+            </button>
             <label className="button">
               <FolderOpen size={16} />
-              Abrir cópia .kiroproj.json
+              Abrir cópia do projeto
               <input
                 aria-label="Abrir arquivo de projeto"
                 hidden
                 type="file"
-                accept=".json"
-                onChange={(e) => void openFile(e.target.files?.[0])}
+                accept=".kiroproj,.json"
+                aria-label="Abrir cópia do projeto"
+                onChange={(e) => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  void openFile(file);
+                }}
               />
             </label>
             <div className="project-list">

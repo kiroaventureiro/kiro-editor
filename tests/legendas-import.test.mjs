@@ -68,10 +68,10 @@ test("importação: o vídeo já entra na montagem e o fluxo segue para Corte se
   // regex anterior casava só a chamada e não via a falha silenciosa).
   // Correção 2026-12-07 (prévia que não carrega): depois de guardar, o
   // App confere se o blob voltou legível do IndexedDB.
-  assert.match(appSrc, /const saved = await getMediaBlob\(asset\.id\);/);
-  assert.match(appSrc, /if \(!add\(asset\)\) notAdded\.push\(asset\);/);
+  assert.match(appSrc, /const saved = await getMediaBlob\(assetId\);/);
+  assert.match(appSrc, /if \(!add\(asset\)\) throw new Error/);
   assert.match(appSrc, /const landed = current\.current\.tracks\.some/);
-  assert.match(appSrc, /Não foi possível colocar na montagem/);
+  assert.match(appSrc, /não entrou na montagem/);
   assert.match(appSrc, /setStep\(1\);/);
   assert.match(appSrc, /vamos tirar os silêncios/);
   assert.ok(!appSrc.includes("onAddToTimeline"), "a seleção manual saiu do App");

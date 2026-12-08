@@ -174,7 +174,7 @@ try {
             .data,
         );
       }
-      const c = document.querySelector("canvas:visible");
+      const c = document.querySelector(".review-overlay canvas");
       return Array.from(
         c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
       );
@@ -185,6 +185,7 @@ try {
     [4.5, 2],
   ]) {
     await page.getByLabel("Posição em segundos").fill(String(time));
+    await page.getByLabel("Posição em segundos").press("Enter");
     await page.waitForFunction((ch) => {
       const video = document.querySelector(
         '[data-testid="preview-video"] video',
@@ -199,8 +200,9 @@ try {
           .data;
       } else {
         const c = document.querySelector(
-          ".wizard-card:not(.wizard-hidden) canvas",
+          ".review-overlay canvas",
         );
+        if (!c) return false;
         p = c
           .getContext("2d")
           .getImageData(c.width / 2, c.height / 2, 1, 1).data;
@@ -210,6 +212,7 @@ try {
     console.log("Scrub frame", time, await pixel());
   }
   await page.getByLabel("Posição em segundos").fill("0");
+  await page.getByLabel("Posição em segundos").press("Enter");
   await page
     .getByRole("button", { name: "Reproduzir montagem", exact: true })
     .click();
@@ -243,6 +246,7 @@ try {
     .click();
   await page.locator(".review-overlay").waitFor();
   await page.getByLabel("Posição em segundos").fill("0.5");
+  await page.getByLabel("Posição em segundos").press("Enter");
   await page.waitForTimeout(800);
   assert((await pixel())[0] > 200, "Muting video must not hide the picture");
   await page
@@ -265,6 +269,7 @@ try {
   await page
     .getByRole("button", { name: "Continuar para Publicação", exact: true })
     .click();
+  await page.locator('.wizard-shell[data-save-state="saved"]').waitFor();
   await page.reload();
   // Projeto com conteúdo abre na landing mínima.
   await page

@@ -2,13 +2,13 @@
  * Biblioteca (revisão radical-mínima, 2026-12-06): só o card para inserir
  * o vídeo. Nada de título da seção, busca, botões de texto/SRT, seletor
  * de trilha ou aviso de armazenamento — o passo de Importação é só isto:
- * a zona de importação e os arquivos importados (com Excluir).
+ * a zona de importação e os arquivos importados (com Arquivar).
  * Não há botão "adicionar à montagem": o vídeo importado JÁ entra na
  * montagem sozinho (primeiro beat) e o fluxo segue para a edição —
  * importar é editar, sem seleção manual depois. O SRT vive no passo
  * Legendas e o texto nasce como beat na importação.
  */
-import { Trash2, Upload, Link2 } from "lucide-react";
+import { Archive, Upload, Link2 } from "lucide-react";
 import { useState } from "react";
 import type { MediaAsset } from "../editor/types";
 interface Props {
@@ -17,14 +17,14 @@ interface Props {
   onRelink: (id: string, file: File) => void;
   busy: boolean;
   /**
-   * Revisão do assistente (2026-12-06): excluir o vídeo da biblioteca.
-   * `removeFromTimeline` é verdadeiro quando o asset está em uso na
-   * montagem — aí o App corta os beats que usam ele (registro de cortes)
-   * antes de excluir. Sem o handler, o botão de excluir não aparece.
+   * Arquiva na biblioteca, preservando o original. Com uso na montagem
+   * o App registra os cortes para permitir restauração.
    */
   onDeleteAsset?: (asset: MediaAsset, removeFromTimeline: boolean) => void;
   /** Quantos clipes da montagem usam cada asset (0 = pode sair direto). */
   assetUsageCount?: (assetId: string) => number;
+  assetOverallCount?: (id: string) => number;
+  onUnarchiveAsset?: (id: string) => void;
 }
 export default function MediaLibrary({
   assets,
@@ -33,6 +33,8 @@ export default function MediaLibrary({
   busy,
   onDeleteAsset,
   assetUsageCount,
+  onUnarchiveAsset,
+  assetOverallCount,
 }: Props) {
   // Confirmação em dois passos no próprio card: o id do asset que está
   // pedindo confirmação de exclusão (null = nenhum).
@@ -56,7 +58,7 @@ export default function MediaLibrary({
           aria-label="Importar mídia"
           hidden
           type="file"
-          accept="video/*,audio/*,image/*"
+          accept="video/*,audio/*,image/*,.mov,.mp4,.m4v,.webm"
           multiple
           disabled={busy}
           onChange={(e) => {
@@ -66,9 +68,10 @@ export default function MediaLibrary({
         />
       </label>
       <div className="asset-list">
-        {assets.map((a) => {
-          const inUse = (assetUsageCount?.(a.id) ?? 0) > 0;
+        {assets.filter((a) => !a.archived).map((a) => {
           const usageCount = assetUsageCount?.(a.id) ?? 0;
+          const overallCount = assetOverallCount?.(a.id) ?? usageCount;
+          const inUse = overallCount > 0;
           const confirming = confirmingDelete === a.id;
           return (
             <article
@@ -91,7 +94,7 @@ export default function MediaLibrary({
                         a.type
                       ]
                     : "Arquivo ausente"}
-                  {inUse ? ` · em uso em ${usageCount} clipe(s)` : ""}
+                  {usageCount > 0 ? ` · em uso em ${usageCount} clipe(s)` : ""}
                 </small>
                 {a.warning && <span className="asset-warning">{a.warning}</span>}
               </div>
@@ -115,11 +118,11 @@ export default function MediaLibrary({
                 {onDeleteAsset && (
                   <button
                     className="asset-delete"
-                    aria-label={`Excluir ${a.name}`}
-                    title="Excluir da biblioteca"
+                    aria-label={`Arquivar ${a.name}`}
+                    title="Arquivar da biblioteca"
                     onClick={() => setConfirmingDelete(a.id)}
                   >
-                    <Trash2 size={16} />
+                    <Archive size={16} />
                   </button>
                 )}
               </div>
@@ -127,8 +130,8 @@ export default function MediaLibrary({
                 <div className="asset-delete-confirm">
                   <span>
                     {inUse
-                      ? `Este arquivo está em uso em ${usageCount} clipe(s) da montagem. Remover da montagem e excluir da biblioteca? Os beats cortados vão para o registro de cortes e podem voltar com Restaurar.`
-                      : "Excluir este arquivo da biblioteca? O arquivo some deste navegador."}
+                      ? `Este arquivo está em uso em ${overallCount} clipe(s) do projeto. Remover da montagem e arquivar? Você pode recuperar os trechos no Registro de cortes.`
+                      : "Arquivar este arquivo? O original continua salvo neste navegador."}
                   </span>
                   <div className="asset-delete-confirm-actions">
                     <button
@@ -138,7 +141,7 @@ export default function MediaLibrary({
                         setConfirmingDelete(null);
                       }}
                     >
-                      {inUse ? "Remover da montagem e excluir" : "Excluir"}
+                      {inUse ? "Remover da montagem e arquivar" : "Arquivar"}
                     </button>
                     <button onClick={() => setConfirmingDelete(null)}>
                       Cancelar
@@ -150,6 +153,14 @@ export default function MediaLibrary({
           );
         })}
       </div>
+      {onUnarchiveAsset && assets.some((a) => a.archived) && (
+        <details className="panel-tip">
+          <summary>Mídias arquivadas</summary>
+          {assets.filter((a) => a.archived).map((a) => (
+            <p key={a.id}><button type="button" onClick={() => onUnarchiveAsset(a.id)}>Voltar à biblioteca: {a.name}</button></p>
+          ))}
+        </details>
+      )}
     </aside>
   );
 }

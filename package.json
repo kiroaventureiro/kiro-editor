@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "test:e2e": "node tests/browser.mjs"
+    "test:e2e": "node tests/browser.mjs && node tests/creator-browser.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

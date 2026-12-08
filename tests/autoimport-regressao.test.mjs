@@ -81,8 +81,9 @@ globalThis.SVGElement = window.SVGElement;
 globalThis.Node = window.Node;
 globalThis.Event = window.Event;
 globalThis.MouseEvent = window.MouseEvent;
-globalThis.File = window.File;
-globalThis.Blob = window.Blob;
+// IndexedDB structured clone needs native byte-backed Blobs, not jsdom wrappers.
+window.File = globalThis.File;
+window.Blob = globalThis.Blob;
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 globalThis.ResizeObserver = class {
   observe() {}

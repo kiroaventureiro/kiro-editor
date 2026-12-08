@@ -74,7 +74,6 @@ export default function Preview({
     fit: undefined,
   });
   const [nativeActive, setNativeActive] = useState(false);
-  const [nativeFit, setNativeFit] = useState<"conter" | "preencher">("conter");
   const latest = useRef({ project, time, playing, onTime, onPlaying });
   latest.current = { project, time, playing, onTime, onPlaying };
   const [status, setStatus] = useState(""),
@@ -171,7 +170,7 @@ export default function Preview({
         // Entrada velha/corrompida: o erro já diz qual mídia falhou —
         // orienta a reimportar em vez de só travar o play.
         const hint = e.message.includes("Não foi possível ler")
-          ? " Exclua o vídeo na Importação e importe de novo."
+          ? " Reconecte o arquivo na Importação."
           : "";
         setStatus(e.message + hint);
         latest.current.onPlaying(false);
@@ -215,9 +214,10 @@ export default function Preview({
       const native = engine.current?.activeVideoClip() ?? null;
       const host = nativeHost.current;
       if (host) {
-        if (native && host.firstChild !== native.element) {
-          native.element.dataset.fit = native.fit ?? "conter";
-          host.replaceChildren(native.element);
+        if (native) {
+          const fit = native.fit ?? "conter";
+          if (native.element.dataset.fit !== fit) native.element.dataset.fit = fit;
+          if (host.firstChild !== native.element) host.replaceChildren(native.element);
         } else if (!native && host.firstChild) {
           host.replaceChildren();
         }
@@ -231,7 +231,6 @@ export default function Preview({
           fit: native?.fit ?? undefined,
         };
         setNativeActive(!!native);
-        setNativeFit(native?.fit === "preencher" ? "preencher" : "conter");
       }
       if (state.playing) {
         const duration = projectDuration(state.project);
@@ -306,6 +305,7 @@ export default function Preview({
   }, [ready]);
   useEffect(() => {
     if (!playing || !ready) return;
+    engine.current?.retryPlayback();
     void engine.current?.enableAudio(true).catch((e: Error) => {
       setStatus(e.message);
       onPlaying(false);
@@ -391,7 +391,7 @@ export default function Preview({
                   ? "O aparelho não conseguiu ler este arquivo — pode ser o codec ou o arquivo."
                   : "O aparelho demorou demais para abrir este vídeo."}{" "}
               O vídeo precisa carregar para você editar — tente de novo ou
-              exclua e importe o arquivo de novo.
+              reconecte o original, sem apagar os cortes.
             </span>
             <div className="preview-error-actions">
               <button className="primary" onClick={retryLoad}>
@@ -401,7 +401,7 @@ export default function Preview({
                 <button
                   onClick={() => onRepairMedia(loadError.assetId)}
                 >
-                  Excluir e importar de novo
+                  Reconectar arquivo
                 </button>
               )}
             </div>
