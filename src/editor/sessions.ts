@@ -38,7 +38,7 @@ export const SESSION_ORDER: SessionId[] = [
 ];
 
 export const SESSION_META: Record<SessionId, SessionMeta> = {
-  "corte-seco": { id: "corte-seco", label: "Corte seco", shortcut: "1", available: true },
+  "corte-seco": { id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true },
   velocidade: { id: "velocidade", label: "Velocidade", shortcut: "2", available: true },
   volume: { id: "volume", label: "Volume", shortcut: "3", available: true },
   cortes: { id: "cortes", label: "Cortes", shortcut: "4", available: true },

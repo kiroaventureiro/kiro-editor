@@ -37,10 +37,10 @@ export interface DryCutOptions {
 }
 
 export const DEFAULT_DRY_CUT_OPTIONS: DryCutOptions = {
-  minSilence: 0.8,
-  margin: 0.5,
-  silenceThreshold: 0.12,
-  tailWindow: 0.3,
+  minSilence: 0.7,
+  margin: 0.25,
+  silenceThreshold: 0.16,
+  tailWindow: 0.25,
 };
 
 /** Um silêncio proposto para corte, em tempo de origem do clipe (s). */
@@ -56,6 +56,7 @@ export interface DryCutProposal {
   newDuration: number;
   removedSeconds: number;
   silenceCount: number;
+  manual?: boolean;
 }
 
 export interface SpeechSpan {
@@ -106,7 +107,9 @@ export function findSilenceIntervals(
   // Sem áudio utilizável (tudo zerado ou quase): não dá para distinguir
   // fala de silêncio — não corta nada.
   if (reference <= 1e-4) return [];
-  const threshold = opts.silenceThreshold * reference;
+  // A relative drop alone is not enough: loud music or a louder voice
+  // elsewhere must not turn ordinary speech into an apparent silence.
+  const threshold = Math.min(0.025, opts.silenceThreshold * reference);
   const isSilent = (i: number) =>
     i >= 0 && i < energy.length && energy[i] < threshold;
 
@@ -142,14 +145,14 @@ export function findSilenceIntervals(
     for (let k = 0; k < tailWindows; k++) {
       const after = Math.floor(end / windowSeconds) + k;
       if (after < energy.length && energy[after] >= threshold) {
-        end = Math.max(start, after * windowSeconds - 0.05);
+        end = Math.min(end, Math.max(start, after * windowSeconds - 0.05));
         break;
       }
     }
     for (let k = 0; k < tailWindows; k++) {
       const before = Math.ceil(start / windowSeconds) - 1 - k;
       if (before >= 0 && energy[before] >= threshold) {
-        start = Math.min(end, (before + 1) * windowSeconds + 0.05);
+        start = Math.max(start, Math.min(end, (before + 1) * windowSeconds + 0.05));
         break;
       }
     }
@@ -255,14 +258,51 @@ export function proposeDryCutForBeat(
     end: sourceIn + s.end * speed - gridIn,
   }));
   // Advanced safety settings describe what the creator hears during playback.
-  const cuts = findSilenceIntervals(energy.slice(first, last), windowSeconds, span, speech, {
+  const candidates = findSilenceIntervals(energy.slice(first, last), windowSeconds, span, speech, {
     ...opts, minSilence: opts.minSilence * speed, margin: opts.margin * speed,
     tailWindow: opts.tailWindow * speed,
   }).map((c) => ({ start: c.start + gridIn, end: c.end + gridIn }))
     .filter((c) => (c.start - sourceIn) / speed > .2 &&
       (sourceEnd - c.end) / speed > .2 && (c.end - c.start) / speed >= .25);
+  const cuts: SilenceCut[] = [];
+  for (const c of candidates) {
+    const previous = cuts.at(-1);
+    if (!previous || (c.start - previous.end) / speed > .2) cuts.push(c);
+  }
+  return selectDryCutRanges(empty(), cuts, speed);
+}
+
+/** Recompute the visible proposal from only the intervals the creator selected. */
+export function selectDryCutRanges(proposal: DryCutProposal, cuts: SilenceCut[], speed: number): DryCutProposal {
   const removedSeconds = cuts.reduce((sum, c) => sum + (c.end - c.start) / speed, 0);
-  return { ...empty(), cuts, removedSeconds, newDuration: duration - removedSeconds, silenceCount: cuts.length };
+  return { ...proposal, cuts, removedSeconds, newDuration: proposal.originalDuration - removedSeconds, silenceCount: cuts.length };
+}
+
+/** The manual marks are relative to playback of the current clip, not the source file. */
+export function proposeManualDryCut(beat: Beat, ranges: SilenceCut[]): DryCutProposal {
+  const { duration } = beat.clip;
+  const speed = beat.clip.speed ?? 1;
+  const sourceIn = beat.clip.sourceIn ?? 0;
+  const sourceEnd = Math.min(sourceIn + duration * speed, beat.clip.sourceOut ?? Infinity);
+  const ordered = [...ranges].sort((a, b) => a.start - b.start);
+  if (!Number.isFinite(speed) || speed <= 0 || !Number.isFinite(sourceIn))
+    throw new Error("Não foi possível marcar este trecho do vídeo.");
+  const protectedSpans = speechSpansFromBeat(beat);
+  const cuts = ordered.map((range, i) => {
+    if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end - range.start < 0.25 - 1e-8)
+      throw new Error("Marque pelo menos 0,25 s, com o fim depois do início.");
+    if (range.start <= 0.2 || range.end >= (sourceEnd - sourceIn) / speed - 0.2)
+      throw new Error("Deixe um pouco mais de 0,2 s nas pontas do clipe.");
+    if (i > 0 && range.start - ordered[i - 1].end <= 0.2)
+      throw new Error("Deixe mais de 0,2 s entre os trechos marcados.");
+    if (protectedSpans.some((span) => range.end > span.start && range.start < span.end))
+      throw new Error("Este trecho inclui fala ou legenda protegida. Ajuste as marcas.");
+    return { start: sourceIn + range.start * speed, end: sourceIn + range.end * speed };
+  });
+  return selectDryCutRanges({
+    beatId: beat.id, cuts: [], originalDuration: duration, newDuration: duration,
+    removedSeconds: 0, silenceCount: 0, manual: true,
+  }, cuts, speed);
 }
 
 /** Extract and decode voice locally; only small files may use the whole-file fallback. */
@@ -494,7 +534,7 @@ export function applyDryCut(
       continue;
     }
     // Silêncio no meio: divide nos dois limites e remove o trecho.
-    if (b - a < 0.25) {
+    if (b - a < 0.25 - 1e-8) {
       skipped.push({ cut, reason: "Silêncio curto demais para cortar." });
       continue;
     }
@@ -530,7 +570,7 @@ export function applyDryCut(
       wasHook: false,
       index: findBeatIn(secondSplit.story, silenceId)?.index ?? 0,
       beat: JSON.parse(JSON.stringify(silenceBeat)) as Beat,
-      reason: `Corte seco: ${((cut.end - cut.start) / speed).toFixed(1).replace(".", ",")} s de silêncio`,
+      reason: `Corte seco: ${((cut.end - cut.start) / speed).toFixed(1).replace(".", ",")} s ${proposal.manual ? "marcados manualmente" : "de silêncio"}`,
       at: new Date().toISOString(),
       restored: false,
     };

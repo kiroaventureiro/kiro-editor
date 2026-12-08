@@ -123,6 +123,10 @@ import {
   applyDryCut,
   DEFAULT_DRY_CUT_OPTIONS,
   proposeDryCutForBeat,
+  proposeManualDryCut,
+  selectDryCutRanges,
+  speechSpansFromBeat,
+  type SilenceCut,
   type DryCutOptions,
   type DryCutProposal,
 } from "./editor/drycut";
@@ -135,6 +139,12 @@ import {
 } from "./editor/ritmo";
 import { recordingFormat, renderVideo } from "./editor/engine";
 import { buildProjectBackup, openProjectBackup } from "./editor/backup";
+
+const dryCutBasis = (beat: Beat) => JSON.stringify([
+  beat.id, beat.clip.assetId, beat.clip.duration, beat.clip.sourceIn, beat.clip.sourceOut,
+  beat.clip.speed, speechSpansFromBeat(beat),
+]);
+const cutTime = (seconds: number) => `${seconds.toFixed(2).replace(".", ",")} s`;
 
 const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[] = [
   { value: "9:16", label: "Reels / Shorts · 9:16" },
@@ -149,7 +159,7 @@ const ASPECT_OPTIONS: { value: ProjectSettings["aspectRatio"]; label: string }[]
 /** Os 7 passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
-  { id: "corte-seco", label: "Corte seco" },
+  { id: "corte-seco", label: "Cortar silêncios" },
   { id: "velocidade", label: "Velocidade" },
   { id: "volume", label: "Volume" },
   { id: "cortes", label: "Cortes" },
@@ -209,6 +219,7 @@ export default function App() {
       energy: number[];
       windowSeconds: number;
       beatId: string;
+      assetId: string | undefined;
     } | null>(null),
     // A revisão em tela cheia: SÓ o vídeo + os controles de reprodução
     // + o botão de aprovar. Nada mais na tela enquanto assiste.
@@ -219,6 +230,7 @@ export default function App() {
           draftStory: Story | null;
           sourceStory?: Story;
           actualCut?: { seconds: number; count: number };
+          manual?: boolean;
         }
     >(null);
   const abort = useRef<AbortController | null>(null),
@@ -722,6 +734,17 @@ export default function App() {
       const target = e.target as HTMLElement;
       if (target.closest('input,textarea,select,[contenteditable="true"]'))
         return;
+      if (review || manualCut) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setPlaying(false);
+          if (review) {
+            setReview(null);
+            if (manualCut) setTime(manualCut.offset);
+          } else setManualCut(null);
+        }
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -788,10 +811,7 @@ export default function App() {
       } else if (e.key === "Escape") {
         // Esc fecha a revisão primeiro; depois volta um passo; no
         // primeiro passo, volta para o Início.
-        if (review) {
-          e.preventDefault();
-          setReview(null);
-        } else if (screen === "wizard") {
+        if (screen === "wizard") {
           e.preventDefault();
           if (step > 0) goStep(step - 1);
           else goHome();
@@ -1099,6 +1119,24 @@ export default function App() {
    * do episódio (o vídeo importado).
    */
   const dryCutRun = useRef<string | null>(null);
+  const [manualCut, setManualCut] = useState<{
+    story: Story;
+    beat: Beat;
+    offset: number;
+    start: number | null;
+    ranges: SilenceCut[];
+    error?: string;
+  } | null>(null);
+  const [excludedCuts, setExcludedCuts] = useState<number[]>([]);
+  const setAnalysisProposal = (beat: Beat, proposal: DryCutProposal, options: DryCutOptions) => {
+    setExcludedCuts([]);
+    setDryCut({
+      status: proposal.cuts.length ? "proposed" : "no-cuts",
+      proposal: proposal.cuts.length ? proposal : undefined,
+      basis: dryCutBasis(beat),
+      options,
+    });
+  };
   const firstVideoBeat = (): Beat | null => {
     const s = current.current.story;
     if (!s) return null;
@@ -1148,13 +1186,9 @@ export default function App() {
         setDryCutEnergy({
           energy: analysis.energy,
           windowSeconds: analysis.windowSeconds,
-          beatId: beat.id,
+          beatId: beat.id, assetId: beat.clip.assetId,
         });
-        setDryCut({
-          status: "proposed",
-          proposal,
-          options: DEFAULT_DRY_CUT_OPTIONS,
-        });
+        setAnalysisProposal(active, proposal, DEFAULT_DRY_CUT_OPTIONS);
       } catch (e) {
         if (dryCutRun.current !== beat.id) return;
         setDryCut({
@@ -1168,6 +1202,20 @@ export default function App() {
       }
     })();
   }, [screen, step, dryCut, story]);
+  // Moving through the wizard can change speed, trim bounds or captions.
+  // Never reuse timestamps computed for a different state of the clip.
+  useEffect(() => {
+    if (screen !== "wizard" || step !== 1 || !dryCut?.basis || !dryCutEnergy) return;
+    const beat = firstVideoBeat();
+    if (beat && dryCutBasis(beat) === dryCut.basis) return;
+    if (!beat || beat.id !== dryCutEnergy.beatId || beat.clip.assetId !== dryCutEnergy.assetId) {
+      dryCutRun.current = null;
+      setDryCutEnergy(null);
+      setDryCut(null);
+      return;
+    }
+    setAnalysisProposal(beat, proposeDryCutForBeat(beat, dryCutEnergy.energy, dryCutEnergy.windowSeconds, dryCut.options), dryCut.options);
+  }, [screen, step, story, dryCut, dryCutEnergy]);
   /** Optar por não cortar os silêncios e seguir para Velocidade. */
   const skipDryCut = () => {
     updateEpisodeFields({
@@ -1178,23 +1226,74 @@ export default function App() {
         at: new Date().toISOString(),
       },
     });
-    setDryCut((d) => (d ? { ...d, status: "skipped" } : d));
+    setDryCut((d) => d?.status === "proposed" ? { ...d, status: "skipped" } : d);
+    setManualCut(null);
     setReview(null);
     goStep(2);
   };
-  /** Abrir a revisão em tela cheia do vídeo com o corte aplicado. */
-  const openDryCutReview = () => {
-    const s = current.current.story;
-    const proposal = dryCut?.proposal;
-    if (!s || !proposal) return;
+  const reviewSilenceCuts = (s: Story, proposal: DryCutProposal): boolean => {
+    if (!proposal.cuts.length || proposal.removedSeconds <= 0) return false;
     const result = applyDryCut(s, proposal);
+    const seconds = episodeDuration(s) - episodeDuration(result.story);
+    if (result.applied.length !== proposal.cuts.length || seconds <= 0) return false;
     setNotice("");
     setTime(0);
     setPlaying(false);
     setReview({
       kind: "corte-seco", draftStory: result.story, sourceStory: s,
-      actualCut: { count: result.applied.length, seconds: Math.max(0, episodeDuration(s) - episodeDuration(result.story)) },
+      actualCut: { count: result.applied.length, seconds }, manual: proposal.manual,
     });
+    return true;
+  };
+  const openDryCutReview = () => {
+    const s = current.current.story;
+    const proposal = dryCut?.proposal;
+    const beat = s && proposal ? findBeat(s, proposal.beatId)?.beat : null;
+    if (!s || !proposal?.cuts.length || !beat || dryCut?.status === "applied" || dryCut?.basis !== dryCutBasis(beat)) return;
+    const chosen = proposal.cuts.filter((_, index) => !excludedCuts.includes(index));
+    if (!chosen.length) return;
+    if (!reviewSilenceCuts(s, selectDryCutRanges(proposal, chosen, beat.clip.speed ?? 1))) {
+      setDryCut({ status: "error", options: dryCut?.options ?? DEFAULT_DRY_CUT_OPTIONS, error: "Não consegui montar a prévia desses cortes. Nada foi alterado. Você pode marcar os trechos manualmente." });
+    }
+  };
+  const openManualCut = () => {
+    const s = current.current.story;
+    const beat = firstVideoBeat();
+    if (!s || !beat) return;
+    const offset = beatStartTime(s, beat.id) ?? 0;
+    setTime(offset);
+    setPlaying(false);
+    setNotice("");
+    setManualCut({ story: s, beat, offset, start: null, ranges: [] });
+  };
+  const markManualCut = (end: boolean) => {
+    if (!manualCut) return;
+    setPlaying(false);
+    const mark = Math.round((time - manualCut.offset) * 100) / 100;
+    if (!end) {
+      setManualCut({ ...manualCut, start: mark, error: undefined });
+      return;
+    }
+    if (manualCut.start === null) return;
+    const ranges = [...manualCut.ranges, { start: manualCut.start, end: mark }].sort((a, b) => a.start - b.start);
+    try {
+      proposeManualDryCut(manualCut.beat, ranges);
+      setManualCut({ ...manualCut, ranges, start: null, error: undefined });
+    } catch (e) {
+      setManualCut({ ...manualCut, error: e instanceof Error ? e.message : "Não consegui marcar o trecho." });
+    }
+  };
+  const reviewManualCut = () => {
+    if (!manualCut || !manualCut.ranges.length || manualCut.start !== null) return;
+    try {
+      if (current.current.story !== manualCut.story)
+        throw new Error("A montagem mudou. Volte e marque os trechos de novo.");
+      const proposal = proposeManualDryCut(manualCut.beat, manualCut.ranges);
+      if (!reviewSilenceCuts(manualCut.story, proposal))
+        throw new Error("Não consegui montar a prévia. Nada foi alterado.");
+    } catch (e) {
+      setManualCut({ ...manualCut, error: e instanceof Error ? e.message : "Nada foi alterado." });
+    }
   };
   /** Abrir a revisão em tela cheia do vídeo como está agora. */
   const openReview = (
@@ -1209,7 +1308,7 @@ export default function App() {
   const confirmReview = () => {
     if (!review) return;
     if (review.kind === "corte-seco" && review.draftStory) {
-      if (current.current.story !== review.sourceStory) {
+      if (!review.actualCut?.count || review.actualCut.seconds <= 0 || current.current.story !== review.sourceStory) {
         setReview(null);
         setPlaying(false);
         setNotice("A montagem mudou. Reveja a proposta antes de aprovar.");
@@ -1227,7 +1326,13 @@ export default function App() {
           }
         } : ep)
       }));
-      setDryCut((d) => d ? { ...d, status: actual?.count ? "applied" : "skipped" } : d);
+      const newDuration = episodeDuration(draft);
+      if (actual) setDryCut({
+        status: "applied", options: dryCut?.options ?? DEFAULT_DRY_CUT_OPTIONS,
+        proposal: { beatId: "", cuts: [], originalDuration: newDuration + actual.seconds,
+          newDuration, removedSeconds: actual.seconds, silenceCount: actual.count, manual: review.manual },
+      });
+      setManualCut(null);
     }
     setReview(null);
     setPlaying(false);
@@ -1256,9 +1361,9 @@ export default function App() {
     const energy = dryCutEnergy;
     if (!s || !energy) return;
     const beat = findBeat(s, energy.beatId)?.beat;
-    if (!beat) return;
+    if (!beat || beat.clip.assetId !== energy.assetId) return;
     const proposal = proposeDryCutForBeat(beat, energy.energy, energy.windowSeconds, opts);
-    setDryCut({ status: "proposed", proposal, options: opts });
+    setAnalysisProposal(beat, proposal, opts);
   };
   /** Velocidade: um toque, absoluta — as legendas acompanham sozinhas. */
   const changeEpisodeSpeed = (speed: number) => {
@@ -1433,6 +1538,11 @@ export default function App() {
     dryCut,
     onDryCutSkip: skipDryCut,
     onDryCutReview: openDryCutReview,
+    onDryCutManual: openManualCut,
+    dryCutVideo: firstVideoBeat(),
+    excludedCuts,
+    onDryCutToggle: (index: number) => setExcludedCuts((list) =>
+      list.includes(index) ? list.filter((i) => i !== index) : [...list, index]),
     onDryCutUndoAll: undoDryCut,
     onDryCutAdvanced: reproposeDryCut,
     speed: episode?.speed,
@@ -1557,12 +1667,6 @@ export default function App() {
     if (i === 1)
       return (
         <>
-          {dryCut?.status === "working" && (
-            <p className="working-pill" role="status">
-              <span className="working-dot" aria-hidden="true" />
-              Trabalhando…
-            </p>
-          )}
           {story && (
             <SessionsPanel story={story} session="corte-seco" {...panelProps} />
           )}
@@ -1703,25 +1807,30 @@ export default function App() {
          * primário — "Aprovar e continuar". Nada mais na tela enquanto
          * assiste. O "Não cortar os silêncios" só existe no corte seco;
          * "Voltar" volta ao card, sem aplicar nada. */}
-        {review && (
+        {(review || manualCut) && (
           <div
             className="review-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label="Assistir ao vídeo"
+            aria-label={review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
           >
             <div className="review-card">
               <div className="review-overlay-video">
                 <Preview
                   {...previewProps}
                   project={
-                    review.draftStory
+                    review?.draftStory
                       ? applyStoryToProject(project, review.draftStory)
                       : project
                   }
                 />
               </div>
-              <div className="review-overlay-actions">
+              {review ? <div className="review-overlay-actions">
+                {review.kind === "corte-seco" && review.actualCut && (
+                  <p className="review-volume">
+                    Prévia: {review.actualCut.count} {review.actualCut.count === 1 ? "trecho removido" : "trechos removidos"} · {cutTime(review.actualCut.seconds)} a menos. Nada foi salvo ainda.
+                  </p>
+                )}
                 {review.kind === "volume" && (
                   <p className="review-volume">Volume do vídeo: {Math.round(VOLUME_LEVELS[episode?.volumeLevel ?? "normal"] * 100)}% do original</p>
                 )}
@@ -1735,11 +1844,57 @@ export default function App() {
                 )}
                 <button
                   className="review-secondary"
-                  onClick={() => setReview(null)}
+                  onClick={() => {
+                    setReview(null);
+                    setPlaying(false);
+                    if (manualCut) setTime(manualCut.offset);
+                  }}
                 >
                   Voltar
                 </button>
-              </div>
+              </div> : manualCut && (
+                <div className="review-overlay-actions manual-cut">
+                  <p className="panel-tip">Arraste a barra ou reproduza o vídeo para localizar a pausa. Depois marque o início e o fim.</p>
+                  <input
+                    className="manual-cut-scrub"
+                    type="range"
+                    aria-label="Posição no clipe"
+                    min={0}
+                    max={manualCut.beat.clip.duration}
+                    step={0.01}
+                    value={clamp(time - manualCut.offset, 0, manualCut.beat.clip.duration)}
+                    onChange={(e) => {
+                      setPlaying(false);
+                      setTime(manualCut.offset + e.currentTarget.valueAsNumber);
+                    }}
+                  />
+                  <div className="manual-cut-marks">
+                    <button onClick={() => markManualCut(false)}>Marcar início</button>
+                    <button disabled={manualCut.start === null} onClick={() => markManualCut(true)}>Marcar fim</button>
+                    {manualCut.start !== null && <button onClick={() => setManualCut({ ...manualCut, start: null, error: undefined })}>Limpar início</button>}
+                  </div>
+                  <p className="review-volume" aria-live="polite">
+                    {manualCut.start === null ? "Nenhum início pendente." : `Início marcado: ${cutTime(manualCut.start)}`}
+                  </p>
+                  {manualCut.error && <p className="panel-tip" role="alert">{manualCut.error}</p>}
+                  {manualCut.ranges.length > 0 && (
+                    <ul className="drycut-ranges" aria-label="Trechos marcados">
+                      {manualCut.ranges.map((range, index) => (
+                        <li key={range.start}>
+                          <span>{cutTime(range.start)} a {cutTime(range.end)}</span>
+                          <button aria-label={`Remover marcação ${index + 1}`} onClick={() => setManualCut({
+                            ...manualCut, ranges: manualCut.ranges.filter((_, i) => i !== index), error: undefined,
+                          })}>Remover</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button className="primary" disabled={!manualCut.ranges.length || manualCut.start !== null} onClick={reviewManualCut}>
+                    Ver o corte manual
+                  </button>
+                  <button className="review-secondary" onClick={() => { setPlaying(false); setManualCut(null); }}>Voltar</button>
+                </div>
+              )}
             </div>
           </div>
         )}

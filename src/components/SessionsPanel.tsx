@@ -28,6 +28,7 @@ import {
 } from "../editor/story";
 import {
   DEFAULT_DRY_CUT_OPTIONS,
+  selectDryCutRanges,
   type DryCutOptions,
   type DryCutProposal,
 } from "../editor/drycut";
@@ -47,8 +48,9 @@ export interface ExportSummary {
 
 /** Estado do corte seco no card (o App é o dono; o painel só mostra). */
 export interface DryCutPanelState {
-  status: "idle" | "working" | "proposed" | "applied" | "skipped" | "error";
+  status: "working" | "proposed" | "no-cuts" | "applied" | "skipped" | "error";
   proposal?: DryCutProposal;
+  basis?: string;
   error?: string;
   options: DryCutOptions;
 }
@@ -99,6 +101,10 @@ interface SessionsPanelProps {
   onDryCutSkip: () => void;
   /** Abrir a revisão em tela cheia do vídeo com o corte aplicado. */
   onDryCutReview: () => void;
+  onDryCutManual: () => void;
+  dryCutVideo: Beat | null;
+  excludedCuts: number[];
+  onDryCutToggle: (index: number) => void;
   /** Desfazer o corte seco aplicado (restaura os silêncios). */
   onDryCutUndoAll: () => void;
   /** Recalcular a proposta (depois de mudar o "Avançado"). */
@@ -127,6 +133,7 @@ const KIND_LABELS: Record<BeatKind, string> = {
   texto: "Texto",
 };
 
+const cutTime = (n: number) => `${n.toFixed(2).replace(".", ",")} s`;
 const fmt = (n: number) => `${n.toFixed(1).replace(".", ",")} s`;
 
 export default function SessionsPanel(props: SessionsPanelProps) {
@@ -151,54 +158,74 @@ export default function SessionsPanel(props: SessionsPanelProps) {
     setCutReason("");
   };
 
+  const suggested = props.dryCut?.proposal;
+  const sourceIn = props.dryCutVideo?.clip.sourceIn ?? 0;
+  const cutSpeed = props.dryCutVideo?.clip.speed ?? 1;
+  const chosen = suggested && selectDryCutRanges(
+    suggested, suggested.cuts.filter((_, i) => !props.excludedCuts.includes(i)), cutSpeed,
+  );
+  const canRecalculate = props.dryCut?.status === "proposed" || props.dryCut?.status === "no-cuts";
+
   return (
     <section className="sessions-panel" aria-label="Sessão">
       {session === "corte-seco" && (
         <div className="session-body">
-          {!props.dryCut && (
-            <p className="panel-tip">
-              Importe um vídeo para o corte seco procurar os silêncios.
-            </p>
+          {!props.dryCut && <p className="panel-tip">Importe um vídeo para procurar pausas no áudio.</p>}
+          {allBeats(story).filter((b) => b.clip.type === "video" && b.clip.assetId).length > 1 &&
+            props.dryCut?.status !== "applied" && (
+            <p className="panel-tip">Esta análise é do primeiro clipe de vídeo da montagem.</p>
           )}
           {props.dryCut?.status === "working" && (
-            <>
-              <p className="working-pill" role="status">
-                <span className="working-dot" aria-hidden="true" />
-                Trabalhando…
-              </p>
-              <p className="panel-tip">
-                Analisando a faixa de áudio neste aparelho. O vídeo original fica intacto.
-              </p>
-            </>
+            <p className="working-pill" role="status">
+              <span className="working-dot" aria-hidden="true" />
+              Analisando o áudio…
+            </p>
           )}
           {props.dryCut?.status === "error" && (
+            <p className="panel-tip" role="status">
+              {props.dryCut.error ?? "Não consegui analisar o áudio. Nada foi alterado."}
+            </p>
+          )}
+          {props.dryCut?.status === "no-cuts" && (
+            <p className="panel-tip" role="status">
+              Não encontrei pausas seguras para cortar automaticamente. Nada foi alterado.
+              A análise procura áudio bem baixo e preserva as bordas da fala. Música, ruído ou pausas curtas podem impedir a detecção.
+            </p>
+          )}
+          {props.dryCut?.status === "proposed" && suggested && chosen && (
             <>
-              <p className="panel-tip">
-                {props.dryCut.error ??
-                  "Não foi possível analisar o áudio — siga sem o corte seco."}
+              <p className="drycut-result" aria-live="polite">
+                {chosen.silenceCount === 0 ? "Nenhum trecho selecionado" : <>
+                  {cutTime(chosen.originalDuration)} → {cutTime(chosen.newDuration)} ·{" "}
+                  {cutTime(chosen.removedSeconds)} a menos
+                </>}
               </p>
-              <button className="primary" onClick={props.onDryCutSkip}>
-                Não cortar os silêncios
+              <p className="panel-tip">
+                {suggested.silenceCount} {suggested.silenceCount === 1 ? "pausa sugerida" : "pausas sugeridas"}.
+                Desmarque os trechos que quiser manter. Nada foi cortado ainda.
+              </p>
+              <ul className="drycut-ranges" aria-label="Pausas sugeridas no clipe">
+                {suggested.cuts.map((cut, index) => (
+                  <li key={cut.start}>
+                    <label>
+                      <input type="checkbox" checked={!props.excludedCuts.includes(index)} onChange={() => props.onDryCutToggle(index)} />
+                      {cutTime((cut.start - sourceIn) / cutSpeed)} a {cutTime((cut.end - sourceIn) / cutSpeed)}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <button className="primary" disabled={!chosen.cuts.length} onClick={props.onDryCutReview}>
+                Ver o vídeo com os cortes
               </button>
             </>
           )}
-          {props.dryCut?.status === "proposed" && props.dryCut.proposal && (
-            <>
-              <p className="drycut-result">
-                {fmt(props.dryCut.proposal.originalDuration)} →{" "}
-                {fmt(props.dryCut.proposal.newDuration)} ·{" "}
-                {props.dryCut.proposal.silenceCount}{" "}
-                {props.dryCut.proposal.silenceCount === 1
-                  ? "pausa sugerida"
-                  : "pausas sugeridas"}
-              </p>
-              <p className="panel-tip">Nada foi cortado ainda. Ouça a proposta antes de aprovar.</p>
-              <button className="primary" onClick={props.onDryCutReview}>
-                Ver o vídeo
-              </button>
-              <button onClick={props.onDryCutSkip}>
-                Não cortar os silêncios
-              </button>
+          {props.dryCut && props.dryCut.status !== "working" && props.dryCut.status !== "applied" && (
+            <div className="manual-cut-marks">
+              {props.dryCutVideo && <button onClick={props.onDryCutManual}>Marcar trechos manualmente</button>}
+              {props.dryCut.status !== "skipped" && <button onClick={props.onDryCutSkip}>Não cortar os silêncios</button>}
+            </div>
+          )}
+          {canRecalculate && props.dryCut && (
               <details
                 className="advanced-details"
                 open={advancedOpen}
@@ -221,7 +248,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                     onChange={(e) =>
                       props.onDryCutAdvanced({
                         ...props.dryCut!.options,
-                        minSilence: Number(e.target.value) || 0.8,
+                        minSilence: Math.min(3, Math.max(0.3, Number(e.target.value) || DEFAULT_DRY_CUT_OPTIONS.minSilence)),
                       })
                     }
                   />
@@ -238,7 +265,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                     onChange={(e) =>
                       props.onDryCutAdvanced({
                         ...props.dryCut!.options,
-                        margin: Number(e.target.value) || 0.5,
+                        margin: Math.min(1, Math.max(0, Number(e.target.value))),
                       })
                     }
                   />
@@ -251,7 +278,6 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                   Voltar ao padrão
                 </button>
               </details>
-            </>
           )}
           {props.dryCut?.status === "applied" && props.dryCut.proposal && (
             <>
@@ -262,10 +288,8 @@ export default function SessionsPanel(props: SessionsPanelProps) {
               </p>
               <p className="panel-tip">
                 {props.dryCut.proposal.silenceCount}{" "}
-                {props.dryCut.proposal.silenceCount === 1
-                  ? "pausa cortada"
-                  : "pausas cortadas"}
-                , nenhuma fala tocada.
+                {props.dryCut.proposal.silenceCount === 1 ? "trecho removido" : "trechos removidos"}.
+                O vídeo original não foi alterado.
               </p>
               <button onClick={props.onDryCutUndoAll}>
                 Desfazer o corte seco
@@ -278,9 +302,9 @@ export default function SessionsPanel(props: SessionsPanelProps) {
                 Você optou por não cortar os silêncios — o vídeo segue
                 inteiro.
               </p>
-              <button onClick={props.onDryCutReview}>
+              {chosen && chosen.cuts.length > 0 && <button onClick={props.onDryCutReview}>
                 Rever a proposta
-              </button>
+              </button>}
             </>
           )}
         </div>

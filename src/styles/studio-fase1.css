@@ -1444,3 +1444,34 @@ body {
   font-size: 10px;
   letter-spacing: .01em;
 }
+
+.drycut-ranges {
+  list-style: none;
+  padding: 0 6px 0 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 9rem;
+  overflow: auto;
+}
+.drycut-ranges li, .drycut-ranges label, .manual-cut-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.drycut-ranges li { justify-content: space-between; }
+.drycut-ranges label { padding: 6px 0; cursor: pointer; }
+.drycut-ranges input { accent-color: var(--accent); width: 18px; height: 18px; }
+.manual-cut-marks > button, .manual-cut .drycut-ranges button {
+  min-height: 38px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--glass-bg);
+  color: var(--ink);
+  padding: 6px 10px;
+}
+.manual-cut-marks button:disabled { opacity: .55; }
+.manual-cut .panel-tip { margin: 0; }
+
+.manual-cut-scrub { width: 100%; min-height: 24px; margin: 0; accent-color: var(--accent); }

@@ -14,6 +14,13 @@ execFileSync("ffmpeg", [
   "-f", "lavfi", "-i", "aevalsrc=if(gte(t\\,1.5)*lte(t\\,4.5)\\,0\\,0.3*sin(2*PI*440*t)):s=48000:d=6",
   "-c:v", "libvpx-vp9", "-c:a", "libopus", "-shortest", clip,
 ]);
+const continuous = join(dir, "som-continuo.webm");
+execFileSync("ffmpeg", [
+  "-y", "-loglevel", "error",
+  "-f", "lavfi", "-i", "color=c=teal:s=360x640:d=6:r=30",
+  "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
+  "-c:v", "libvpx-vp9", "-c:a", "libopus", "-shortest", continuous,
+]);
 // A valid QuickTime free atom makes the small, six-second MOV exceed the old
 // 48 MiB cutoff without wasting time encoding a massive video stream.
 const bigMov = join(dir, "video-grande.mov");
@@ -59,7 +66,14 @@ try {
   const step = page.locator("section.wizard-card:not(.wizard-hidden)");
   await page.getByLabel("Importar mídia", { exact: true }).setInputFiles(clip);
   await step.getByText(/1 pausa sugerida/).waitFor();
-  await step.getByRole("button", { name: "Ver o vídeo", exact: true }).click();
+  const pauses = step.getByRole("list", { name: "Pausas sugeridas no clipe" });
+  assert.match(await pauses.innerText(), /1,\d\d s a 4,\d\d s/);
+  const autoReview = step.getByRole("button", { name: "Ver o vídeo com os cortes", exact: true });
+  await pauses.getByRole("checkbox").uncheck();
+  assert.equal(await autoReview.isDisabled(), true);
+  await step.getByText("Nenhum trecho selecionado").waitFor();
+  await pauses.getByRole("checkbox").check();
+  await autoReview.click();
   const review = page.getByRole("dialog", { name: "Assistir ao vídeo" });
   for (const [width, height] of [[390, 844], [320, 568], [844, 390]]) {
     await page.setViewportSize({width, height});
@@ -83,10 +97,10 @@ try {
   await review.getByRole("button", { name: "Reproduzir montagem" }).click();
   await page.waitForFunction(() => document.querySelector(".review-overlay video")?.currentTime > .4);
   await review.getByRole("button", { name: "Aprovar e continuar" }).click();
-  await step.getByRole("button", { name: "Voltar para Corte seco" }).click();
+  await step.getByRole("button", { name: "Voltar para Cortar silêncios" }).click();
   await step.getByRole("button", { name: "Desfazer o corte seco" }).waitFor();
   await page.locator('.wizard-shell[data-save-state="saved"]').waitFor();
-  const savedProject = () => page.evaluate(async () => {
+  const savedProject = (target = page) => target.evaluate(async () => {
     const db = await new Promise((res, rej) => {
       const r = indexedDB.open("kiro-editor", 1);
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
@@ -121,7 +135,7 @@ try {
     await review.getByRole("button", { name: "Voltar", exact: true }).click();
   }
   await step.getByRole("button", { name: "Voltar para Velocidade" }).click();
-  await step.getByRole("button", { name: "Voltar para Corte seco" }).click();
+  await step.getByRole("button", { name: "Voltar para Cortar silêncios" }).click();
   await step.getByRole("button", { name: "Voltar para Importação" }).click();
   await step.getByRole("button", { name: "Voltar para Início" }).click();
   await page.getByRole("button", { name: /Editar um projeto existente/ }).click();
@@ -167,6 +181,48 @@ try {
   assert.ok(extracted.audio < 512 * 1024);
   if (!extracted.decoderUnavailable) assert.equal(extracted.cuts, 1);
   console.log("MOV >48 MiB test:", extracted);
+  const manualPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  manualPage.on("pageerror", e => errors.push(e.message));
+  await manualPage.goto(address);
+  const manualStep = manualPage.locator("section.wizard-card:not(.wizard-hidden)");
+  await manualPage.getByLabel("Importar mídia", { exact: true }).setInputFiles(continuous);
+  await manualStep.getByText(/Não encontrei pausas seguras/).waitFor();
+  assert.equal(await manualStep.getByRole("button", {name:"Ver o vídeo com os cortes"}).count(), 0);
+  await manualStep.getByRole("button", {name:"Marcar trechos manualmente"}).click();
+  const marker = manualPage.getByRole("dialog", {name:"Marcar trechos de silêncio"});
+  const mark = async (seconds, button) => {
+    await marker.getByLabel("Posição no clipe", {exact:true}).fill(String(Number(seconds)));
+    await marker.getByRole("button", {name:button, exact:true}).click();
+  };
+  const showManual = marker.getByRole("button", {name:"Ver o corte manual"});
+  assert.equal(await showManual.isDisabled(), true);
+  await mark("1.5", "Marcar início");
+  await mark("1.6", "Marcar fim");
+  await marker.getByRole("alert").getByText(/pelo menos 0,25 s/).waitFor();
+  await mark("2.5", "Marcar fim");
+  await mark("3.5", "Marcar início");
+  await mark("4.0", "Marcar fim");
+  await marker.getByText("3,50 s a 4,00 s", {exact:true}).waitFor();
+  await showManual.click();
+  const manualReview = manualPage.getByRole("dialog", {name:"Assistir ao vídeo"});
+  await manualReview.getByText(/2 trechos removidos · 1,50 s a menos/).waitFor();
+  await manualReview.getByRole("button", {name:"Voltar", exact:true}).click();
+  await marker.getByText("1,50 s a 2,50 s", {exact:true}).waitFor();
+  assert.equal((await savedProject(manualPage)).story.cutLog.length, 0);
+  await showManual.click();
+  await manualReview.getByRole("button", {name:"Aprovar e continuar"}).click();
+  await manualStep.getByRole("button", {name:"Voltar para Cortar silêncios"}).click();
+  await manualStep.getByText(/2 trechos removidos/).waitFor();
+  await manualPage.locator('.wizard-shell[data-save-state="saved"]').waitFor();
+  const manualSaved = await savedProject(manualPage);
+  assert.equal(manualSaved.story.episodes[0].dryCut.applied, true);
+  assert.equal(manualSaved.story.episodes[0].dryCut.removedSeconds, 1.5);
+  await manualStep.getByRole("button", {name:"Desfazer o corte seco"}).click();
+  await manualPage.locator('.wizard-shell[data-save-state="saved"]').waitFor();
+  const manualRestored = await savedProject(manualPage);
+  assert.equal(manualRestored.story.episodes[0].dryCut, null);
+  assert.ok(manualRestored.story.cutLog.every(c => c.restored));
+  console.log("Som contínuo sem proposta vazia; seleção, revisão e desfazer do corte manual validados.");
   assert.deepEqual(errors, []);
   console.log("Revisão responsiva, ganhos 60/100/140%, corte aprovado/desfeito e backup validado.");
 } finally {

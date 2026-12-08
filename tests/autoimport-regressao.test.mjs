@@ -264,12 +264,12 @@ test("importar vídeo entra na montagem e o fluxo vai para Corte seco (projeto n
   await importVideo(scope, "video-novo.mov");
   await waitFor(
     () =>
-      qa(scope, ".clip").length === 1 && /Corte seco/.test(visibleStep(scope)),
+      qa(scope, ".clip").length === 1 && /Cortar silêncios/.test(visibleStep(scope)),
     "vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 1, "o vídeo aparece na biblioteca");
   assert.equal(qa(scope, ".clip").length, 1, "o vídeo entrou na montagem como clipe");
-  assert.match(visibleStep(scope), /Corte seco/, "o fluxo seguiu sozinho para Corte seco");
+  assert.match(visibleStep(scope), /Cortar silêncios/, "o fluxo seguiu sozinho para Corte seco");
   assert.match(
     q(scope, ".notice span")?.textContent ?? "",
     /já na montagem/,
@@ -310,7 +310,7 @@ test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async
     () =>
       qa(scope, ".asset-card").length === 2 &&
       qa(scope, ".clip").length === 1 &&
-      /Corte seco/.test(visibleStep(scope)),
+      /Cortar silêncios/.test(visibleStep(scope)),
     "segundo vídeo na montagem + passo Corte seco",
   );
   assert.equal(qa(scope, ".asset-card").length, 2, "dois vídeos na biblioteca");
@@ -324,5 +324,5 @@ test("importar vídeo entra na montagem (projeto salvo + novo episódio)", async
     cards.some((t) => t.includes("video-novo.mov") && !t.includes("em uso")),
     "o vídeo do episódio anterior não está na montagem atual",
   );
-  assert.match(visibleStep(scope), /Corte seco/, "o fluxo seguiu sozinho para Corte seco");
+  assert.match(visibleStep(scope), /Cortar silêncios/, "o fluxo seguiu sozinho para Corte seco");
 });

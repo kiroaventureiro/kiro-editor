@@ -10,7 +10,7 @@ const { outputFiles } = await build({
       export { deleteProject, saveProject, getProject, listProjects, putMedia, getMediaBlob, mediaTypeFor } from "./src/editor/storage";
       export { createEmptyProject } from "./src/editor/project";
       export { activeEpisode, applyStoryToProject, restoreCut, removeBeat } from "./src/editor/story";
-      export { proposeDryCutForBeat, applyDryCut } from "./src/editor/drycut";
+      export { proposeDryCutForBeat, applyDryCut, DEFAULT_DRY_CUT_OPTIONS } from "./src/editor/drycut";
       export { Composition } from "./src/editor/engine";
     `,
     resolveDir: process.cwd(),
@@ -89,7 +89,7 @@ test("dry cut maps only the remaining source range and measures savings after sp
   const e = Array(300).fill(.6);
   e.fill(0, 0, 60);         // First 3 seconds already trimmed out.
   e.fill(0, 120, 200);      // Source silence from 6 to 10.
-  const q = app.proposeDryCutForBeat(beat, e, .05);
+  const q = app.proposeDryCutForBeat(beat, e, .05, { ...app.DEFAULT_DRY_CUT_OPTIONS, margin: .5 });
   assert.equal(q.silenceCount, 1);
   assert.ok(Math.abs(q.cuts[0].start - 7) < .001);
   assert.ok(Math.abs(q.cuts[0].end - 9) < .001);

@@ -64,24 +64,24 @@ test("corte seco: o envelope de energia separa fala de silêncio", () => {
   for (let i = 100; i < 200; i++) assert.ok(Math.abs(env[i] - 0.5) < 1e-6);
 });
 
-test("corte seco: um silêncio de 3 s vira um corte com 0,5 s de margem de cada lado", () => {
+test("corte seco: um silêncio de 3 s preserva um quarto de segundo de cada lado", () => {
   const cuts = drycut.findSilenceIntervals(energyPattern(), WINDOW, 10, []);
   assert.equal(cuts.length, 1);
   assert.deepEqual(
     cuts[0],
-    { start: 2.5, end: 4.5 },
-    "o corte preserva 0,5 s de respiro antes e depois da fala",
+    { start: 2.25, end: 4.75 },
+    "o corte preserva 0,25 s de respiro antes e depois da fala",
   );
 });
 
 test("corte seco: a cauda da palavra refina os limites até a fala confirmada", () => {
-  // Com margem pequena (0,1 s), a checagem da cauda encosta o corte na
-  // fala confirmada: o corte vai de 2,1/4,9 para 2,05/4,95.
+  // Com margem pequena (0,1 s), a checagem da cauda nunca amplia o corte
+  // para dentro da margem escolhida.
   const opts = { ...drycut.DEFAULT_DRY_CUT_OPTIONS, margin: 0.1 };
   const cuts = drycut.findSilenceIntervals(energyPattern(), WINDOW, 10, [], opts);
   assert.equal(cuts.length, 1);
-  assert.ok(cuts[0].start < 2.1, `início ${cuts[0].start} encostou na fala`);
-  assert.ok(cuts[0].end > 4.9, `fim ${cuts[0].end} encostou na fala`);
+  assert.ok(cuts[0].start >= 2.1, `início ${cuts[0].start} respeita a margem`);
+  assert.ok(cuts[0].end <= 4.9, `fim ${cuts[0].end} respeita a margem`);
   assert.ok(cuts[0].start >= 2, "não comeu a fala do começo");
   assert.ok(cuts[0].end <= 5, "não comeu a fala do fim");
 });
@@ -93,7 +93,7 @@ test("corte seco: nunca corta dentro de um trecho com fala confirmada", () => {
   for (let i = 20; i < 80; i++) energy[i] = 0;
   const cuts = drycut.findSilenceIntervals(energy, WINDOW, 10, [
     { start: 1, end: 3 },
-  ]);
+  ], { ...drycut.DEFAULT_DRY_CUT_OPTIONS, margin: 0.5 });
   assert.equal(cuts.length, 0);
 });
 
@@ -110,8 +110,18 @@ test("corte seco: a proposta diz quanto sai e quanto fica, sem aplicar nada", ()
   assert.equal(p.beatId, "b1");
   assert.equal(p.silenceCount, 1);
   assert.equal(p.originalDuration, 10);
-  assert.equal(p.removedSeconds, 2);
-  assert.equal(p.newDuration, 8);
+  assert.equal(p.removedSeconds, 2.5);
+  assert.equal(p.newDuration, 7.5);
+});
+
+test("cortar silêncios: pausa de 0,9 s com ruído leve é proposta, fundo constante não", () => {
+  const energy = new Array(200).fill(0.2);
+  energy.fill(0.008, 60, 78);
+  const cuts = drycut.findSilenceIntervals(energy, WINDOW, 10, []);
+  assert.equal(cuts.length, 1);
+  assert.ok(cuts[0].start >= 3.25 && cuts[0].end <= 3.65 + 1e-8);
+  energy.fill(0.04, 60, 78);
+  assert.deepEqual(drycut.findSilenceIntervals(energy, WINDOW, 10, []), []);
 });
 
 // ---- história para aplicar o corte, a velocidade e o volume ----
@@ -145,6 +155,22 @@ const oneBeatStory = () => {
   return s;
 };
 
+test("marcação manual: seleciona intervalos em tempo do clipe, preserva fala e é reversível", () => {
+  const s = oneBeatStory();
+  const beat = story.allBeats(s)[0];
+  const p = drycut.proposeManualDryCut(beat, [{ start: 3, end: 4 }, { start: 5, end: 6 }]);
+  const result = drycut.applyDryCut(s, p);
+  assert.equal(result.applied.length, 2);
+  assert.equal(story.episodeDuration(result.story), 8);
+  assert.match(result.story.cutLog[0].reason, /marcados manualmente/);
+  const restored = [...result.cutRecordIds].reverse().reduce((draft, id) => story.restoreCut(draft, id), result.story);
+  assert.equal(story.episodeDuration(restored), 10);
+  assert.throws(() => drycut.proposeManualDryCut(beat, [{ start: .5, end: 1 }]), /protegida/);
+  assert.throws(() => drycut.proposeManualDryCut(beat, [{ start: 3, end: 4 }, { start: 4.1, end: 5 }]), /entre os trechos/);
+  const faster = { ...beat, clip: { ...beat.clip, sourceIn: 12, sourceOut: 32, speed: 2 } };
+  assert.deepEqual(drycut.proposeManualDryCut(faster, [{ start: 3, end: 4 }]).cuts, [{ start: 18, end: 20 }]);
+});
+
 test("corte seco: aplicar tira só o silêncio, a fala fica inteira e o corte volta com Restaurar", () => {
   const s = oneBeatStory();
   const beat = story.allBeats(s)[0];
@@ -159,15 +185,15 @@ test("corte seco: aplicar tira só o silêncio, a fala fica inteira e o corte vo
   const result = drycut.applyDryCut(s, proposal);
   assert.equal(result.applied.length, 1);
   assert.equal(result.skipped.length, 0);
-  // 10 s − 2 s de silêncio = 8 s; o primeiro beat continua sendo a fala.
-  assert.equal(story.episodeDuration(result.story), 8);
+  // 10 s − 2,5 s de silêncio = 7,5 s; o primeiro beat continua sendo a fala.
+  assert.equal(story.episodeDuration(result.story), 7.5);
   const first = story.allBeats(result.story)[0];
   assert.equal(first.text, "Oi, tudo bem?");
   assert.equal(first.speechEnd, 2);
-  assert.equal(first.clip.duration, 2.5);
+  assert.equal(first.clip.duration, 2.25);
   // O corte foi registrado (regra 4: nada some em silêncio).
   assert.equal(result.story.cutLog.length, 1);
-  assert.match(result.story.cutLog[0].reason, /Corte seco: 2,0 s de silêncio/);
+  assert.match(result.story.cutLog[0].reason, /Corte seco: 2,5 s de silêncio/);
   // Restaurar devolve os 10 s.
   const restored = story.restoreCut(
     result.story,
@@ -498,10 +524,10 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   // O vídeo entrou na montagem e o fluxo seguiu sozinho para Corte seco.
   await waitFor(
     () =>
-      qa(scope, ".clip").length === 1 && /Corte seco/.test(visibleStep(scope)),
+      qa(scope, ".clip").length === 1 && /Cortar silêncios/.test(visibleStep(scope)),
     "vídeo na montagem + passo Corte seco",
   );
-  assert.match(visibleStep(scope), /Corte seco/);
+  assert.match(visibleStep(scope), /Cortar silêncios/);
   // No jsdom não há AudioContext: a análise falha e o card oferece o
   // caminho de pular o corte (o erro nunca é uma tela morta).
   await waitFor(

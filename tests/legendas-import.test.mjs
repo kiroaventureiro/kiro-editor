@@ -32,7 +32,7 @@ const css = readFileSync(
 test("assistente tem 7 passos: Importação → Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação", () => {
   assert.match(
     appSrc,
-    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Corte seco" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "cortes", label: "Cortes" \},\n  \{ id: "legendas", label: "Legendas" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
+    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "cortes", label: "Cortes" \},\n  \{ id: "legendas", label: "Legendas" \},\n  \{ id: "publicacao", label: "Publicação" \},/,
   );
   assert.ok(!appSrc.includes('"escrita"'), "o passo Escrita não existe mais");
   assert.match(appSrc, /Passo \$\{i \+ 1\} de 7/);
@@ -43,7 +43,7 @@ test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicaç�
     sessionsSrc,
     /"corte-seco",\n  "velocidade",\n  "volume",\n  "cortes",\n  "legendas",\n  "publicacao",/,
   );
-  assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Corte seco", shortcut: "1", available: true \}/);
+  assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true \}/);
   assert.ok(!sessionsSrc.includes('| "escrita"'), "a sessão Escrita não existe mais no modelo");
   assert.ok(!sessionsSrc.includes('"transicoes"'), "a sessão Transições não existe mais no modelo");
   assert.ok(!sessionsSrc.includes('"audio"'), "a sessão Áudio não existe mais no modelo");
