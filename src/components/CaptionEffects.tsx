@@ -10,16 +10,16 @@ export function CaptionEffects({ selected, hasCaptions, onSelect, onPreview }: {
   return <section className="sessions-panel" aria-label="Efeitos de legenda">
     <div className="session-body">
       <h2>Efeitos de legenda</h2>
-      <p className="panel-tip">Escolha o movimento das legendas da fala. O efeito mantém o modelo de letra e não mexe nos textos manuais.</p>
+      <p className="panel-tip">Escolha como a legenda se mexe. A letra e a cor ficam como você escolheu em Modelos.</p>
       <div className="caption-model-grid caption-effect-grid" role="group" aria-label="Movimento da legenda">
         {CAPTION_EFFECTS.map(({ id, label, description }) => {
           const Icon = icons[id];
           const active = id === (selected ?? "none");
-          return <button key={id} type="button" aria-label={label} aria-pressed={active}
+          return <button key={id} type="button" aria-label={label} aria-describedby={`effect-note-${id}`} aria-pressed={active}
             className={active ? "caption-model-active" : ""} onClick={() => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
             <strong>{label}</strong>
-            <span>{description}</span>
+            <span id={`effect-note-${id}`}>{description}</span>
           </button>;
         })}
       </div>

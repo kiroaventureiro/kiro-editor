@@ -1,5 +1,5 @@
 import { captionFrame } from "./captionEffects";
-import { letterStyle } from "./letterStyles";
+import { letterColor, letterStyle } from "./letterStyles";
 import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
 import { getMediaBlob } from "./storage";
@@ -426,7 +426,7 @@ export class Composition {
           ctx.font = `${style?.weight ?? 600} ${size}px ${style?.family ?? "system-ui, sans-serif"}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = style?.color ?? c.color ?? "#ffffff";
+          ctx.fillStyle = letterColor(style, time - c.start, c.duration) ?? c.color ?? "#ffffff";
           ctx.strokeStyle = style?.outline ?? "#000";
           ctx.lineWidth = size * (style?.outlineWidth ?? .12);
           ctx.lineJoin = "round";

@@ -1493,8 +1493,17 @@ body {
   grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 10px;
 }
-.caption-model-grid button {
+.wizard-card .caption-model-grid > button {
+  display: grid;
+  align-content: center;
+  justify-items: stretch;
+  justify-content: stretch;
+  gap: 4px;
+  width: 100%;
   min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border: 1px solid var(--glass-border);
   border-radius: 14px;
   background: var(--glass-bg);
@@ -1502,8 +1511,8 @@ body {
   padding: 8px;
   text-align: left;
 }
-.caption-model-grid button.caption-model-active { border-color: var(--accent); background: rgba(255, 119, 37, .18); }
-.caption-model-grid button strong { display: block; padding: 6px 3px 2px; }
+.wizard-card .caption-model-grid > button.caption-model-active { border-color: var(--accent); background: rgba(255, 119, 37, .18); }
+.caption-model-grid button strong { display: block; padding: 2px 3px; line-height: 1.2; }
 .caption-model-sample {
   display: grid; place-items: center; min-height: 44px; padding: 3px;
   border-radius: 9px; background: #222441; text-align: center;
@@ -1519,12 +1528,26 @@ body {
   background: var(--glass-input); color: var(--ink); font-size: 16px;
 }
 
-.caption-effect-grid button { min-height: 98px; }
+.wizard-card .caption-effect-grid > button {
+  min-height: 78px;
+  padding: 9px 6px;
+  justify-items: center;
+  text-align: center;
+}
 .caption-effect-grid button svg { color: var(--accent); margin-inline: 3px; }
 .caption-effect-grid button > span {
   display: block;
   padding: 2px 3px;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.35;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
 }
+.caption-palette {
+  display: flex;
+  gap: 5px;
+  padding: 0 3px 3px;
+}
+.caption-palette i { width: 12px; height: 8px; border-radius: 6px; }
+
+.caption-colors-title { margin: 2px 0 0; font-size: 16px; }

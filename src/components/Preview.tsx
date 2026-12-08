@@ -1,5 +1,5 @@
 import { captionFrame } from "../editor/captionEffects";
-import { letterStyle } from "../editor/letterStyles";
+import { letterColor, letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
@@ -377,7 +377,7 @@ export default function Preview({
   const overlayText = (clip: Clip | undefined) => {
     const style = letterStyle(clip?.letterStyle);
     return <span style={style ? {
-      color: style.color, fontFamily: style.family, fontWeight: style.weight, backgroundColor: style.background,
+      color: clip ? letterColor(style, time - clip.start, clip.duration) : style.color, fontFamily: style.family, fontWeight: style.weight, backgroundColor: style.background,
       textShadow: `0 2px 2px ${style.outline}, 0 0 4px ${style.outline}`,
     } : undefined}>{clip?.text}</span>;
   };

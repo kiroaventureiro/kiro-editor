@@ -1,8 +1,8 @@
 export const CAPTION_EFFECTS = [
-  { id: "none", label: "Sem efeito", description: "A legenda fica parada." },
-  { id: "fade", label: "Suave", description: "Aparece e some aos poucos." },
-  { id: "rise", label: "Subida", description: "Entra de baixo, sem pressa." },
-  { id: "pop", label: "Pulso", description: "Dá um breve destaque ao entrar." },
+  { id: "none", label: "Sem efeito", description: "Fica parada" },
+  { id: "fade", label: "Suave", description: "Surge e some" },
+  { id: "rise", label: "Subida", description: "Entra de baixo" },
+  { id: "pop", label: "Pulso", description: "Cresce ao entrar" },
 ] as const;
 
 export type CaptionEffectId = (typeof CAPTION_EFFECTS)[number]["id"];

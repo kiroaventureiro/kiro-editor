@@ -285,11 +285,40 @@ try {
   assert.equal(await captionSample.evaluate(e => getComputedStyle(e).color), "rgb(127, 255, 212)");
   assert.match(await captionSample.evaluate(e => getComputedStyle(e).fontFamily), /monospace/i);
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  const palettes = page.getByRole("group", { name: "Cores que mudam" });
+  assert.equal(await palettes.getByRole("button").count(), 2);
+  await palettes.getByRole("button", { name: "Neon", exact: true }).click();
+  await page.getByRole("button", { name: "Ver modelo no vídeo", exact: true }).click();
+  for (const [sec, color] of [[.6, "rgb(255, 134, 223)"], [1, "rgb(89, 238, 255)"], [1.3, "rgb(196, 161, 255)"]]) {
+    const position = page.getByLabel("Posição em segundos");
+    await position.fill(String(sec));
+    await position.press("Enter");
+    await captionSample.getByText("História KIRO").waitFor();
+    assert.equal(await captionSample.evaluate(e => getComputedStyle(e).color), color);
+  }
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
   await page.getByRole("button", { name: "Continuar para Efeitos de legenda", exact: true }).click();
   const effects = page.getByRole("group", { name: "Movimento da legenda" });
   assert.equal(await effects.getByRole("button").count(), 4);
   assert.equal(await effects.getByRole("button", { name: "Sem efeito", exact: true }).getAttribute("aria-pressed"), "true");
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const clipped = await effects.getByRole("button").evaluateAll(buttons => buttons.flatMap(button => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+      const rects = [...button.querySelectorAll("strong, span, svg")].flatMap(child => {
+        if (child.tagName.toLowerCase() === "svg") return [child.getBoundingClientRect()];
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        return [...range.getClientRects()];
+      });
+      return rects.some(r => r.left < left - 1 || r.right > right + 1 || r.top < top - 1 || r.bottom > bottom + 1)
+        ? [button.textContent] : [];
+    }));
+    assert.deepEqual(clipped, [], `effect text must fit within its own button at ${width}px`);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: `${output}/mobile-effects.png` });
   await effects.getByRole("button", { name: "Suave", exact: true }).click();
   await page.getByRole("button", { name: "Ver efeito no vídeo" }).click();
   const caption = page.locator(".review-overlay .preview-native-caption:not(.preview-manual-text)");
@@ -405,21 +434,25 @@ try {
       `Export color at ${time}: ${[...rgb]}`,
     );
   }
-  const countMint = (at) => {
+  const countInk = (at, isInk) => {
     const captionPixels = execFileSync("ffmpeg", [
     "-v", "error", "-ss", String(at), "-i", file, "-vf", "crop=720:112:0:985",
     "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
   ]);
     let mint = 0;
     for (let i = 0; i < captionPixels.length; i += 3)
-      if (captionPixels[i] < 175 && captionPixels[i + 1] > 170 && captionPixels[i + 2] > 155) mint++;
+      if (isInk(captionPixels[i], captionPixels[i + 1], captionPixels[i + 2])) mint++;
     return mint;
   };
-  const midpoint = countMint(1);
-  assert.ok(midpoint > 40, `Digital caption color in exported frame: ${midpoint} pixels`);
-  assert.ok(countMint(.55) < midpoint / 10);
-  assert.ok(countMint(1.43) < midpoint / 10);
-  console.log("Suave preview and encoded in/out frames verified");
+  const pink = (r, g, b) => r > 185 && b > 165 && r > g + 40;
+  const cyan = (r, g, b) => r < 155 && g > 170 && b > 175;
+  const lilac = (r, g, b) => r > 150 && b > 200 && b > r + 23 && b > g + 35;
+  const middle = countInk(1, cyan);
+  const paletteCounts = [countInk(.79, pink), middle, countInk(1.29, lilac)];
+  assert.ok(paletteCounts.every(n => n > 40), `Neon palette encoded across the phrase: ${paletteCounts}`);
+  assert.ok(countInk(.55, pink) < paletteCounts[0] / 10);
+  assert.ok(countInk(1.43, lilac) < paletteCounts[2] / 10);
+  console.log("Three Neon colors and Suave fade verified in encoded frames:", paletteCounts);
   const pcm = execFileSync("ffmpeg", [
     "-v",
     "error",
@@ -517,7 +550,8 @@ try {
           "100% keeps the original video gain",
           "150% export measures roughly 1.5× the 100% waveform",
           "SRT captions in Legendas step (step 5)",
-          "Suave caption fade in preview and in encoded frames, with saved selection",
+          "Neon palette and Suave fade in preview and encoded frames",
+          "effect labels fit within their mobile buttons from 320px to 430px",
           "scrub across three scenes in Cortes review overlay (native video)",
           "continuous playback",
           "mute video track in timeline",
