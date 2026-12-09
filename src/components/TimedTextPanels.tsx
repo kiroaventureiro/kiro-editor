@@ -104,7 +104,7 @@ export function TextPanel({ cues, duration, onChange, onPreview, segment }: {
       }}>{id ? "Salvar texto" : "Adicionar texto"}</button>
       {id && <button onClick={clear}>Cancelar edição</button>}
       {cues.length > 0 && <>
-        <ul className="drycut-ranges">
+        <ul className="drycut-ranges text-manual-list">
           {cues.map(cue => <li key={cue.id}>
             <span>{stamp(cue.start)} a {stamp(cue.end)} · {cue.text}</span>
             <button onClick={() => { setId(cue.id); setText(cue.text); setStyle(cue.letterStyle ?? ""); setStart(String(cue.start)); setEnd(String(cue.end)); setError(""); }}>Editar</button>

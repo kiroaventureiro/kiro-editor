@@ -1591,3 +1591,6 @@ body {
   white-space: normal; line-height: 1.2; font-size: 13px; overflow-wrap: anywhere;
 }
 .wizard-card .section-actions button[aria-pressed="true"] { border-color: var(--accent); }
+
+/* The card scrolls as a unit; the title list must not shrink to a sliver. */
+.wizard-card .text-manual-list { flex-shrink: 0; max-height: none; overflow: visible; }
