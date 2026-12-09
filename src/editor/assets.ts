@@ -28,7 +28,7 @@ export function assetUsage(
   }
   const allClipIds = new Set(clipIds);
   for (const episode of story?.episodes ?? [])
-    for (const layer of episode.audioLayers ?? [])
+    for (const layer of [...(episode.audioLayers ?? []), ...(episode.mediaLayers ?? [])])
       if (layer.assetId === assetId) allClipIds.add(layer.id);
   return { assetId, clipIds: [...allClipIds], beatIds };
 }

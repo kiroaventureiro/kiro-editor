@@ -232,6 +232,8 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
     "efeitos",
     "texto",
     "posicao",
+    "inserir-midia",
+    "camadas",
     "visual",
     "publicacao",
   ]) {
@@ -249,6 +251,8 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
     "efeitos",
     "texto",
     "posicao",
+    "inserir-midia",
+    "camadas",
     "visual",
     "publicacao",
   ]);

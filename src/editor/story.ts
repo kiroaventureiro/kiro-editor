@@ -25,6 +25,7 @@
 import type { Clip, KiroProject, Track, TrackType } from "./types";
 import type { VolumeLevel } from "./ritmo";
 import { audioLayerClip, type AudioLayer } from "./audioMix";
+import { mediaLayerClip, type MediaLayer } from "./mediaLayers";
 import { captionBasis, timedTextClip, type SpeechCaptions, type TimedText } from "./timedText";
 import { overlayY, type OverlayPosition } from "./overlayPosition";
 import type { CaptionEffectId } from "./captionEffects";
@@ -123,6 +124,7 @@ export interface Episode {
   captionPosition?: OverlayPosition;
   manualText?: TimedText[];
   audioLayers?: AudioLayer[];
+  mediaLayers?: MediaLayer[];
   dryCut?: {
     applied: boolean;
     removedSeconds: number;
@@ -364,6 +366,11 @@ export function generateTimeline(story: Story, project: KiroProject): Track[] {
     }
   }
   const videoEnd = cursor.get("video") ?? 0;
+  const baseVideo = byType.get("video")?.clips ?? [];
+  for (const layer of episode.mediaLayers ?? []) {
+    const clip = mediaLayerClip(layer, baseVideo, videoEnd);
+    if (clip) trackFor("overlay", "Camadas").clips.push(clip);
+  }
   for (const layer of episode.audioLayers ?? []) {
     const clip = audioLayerClip(layer, videoEnd);
     if (clip) trackFor("audio", "Áudio").clips.push(clip);

@@ -9,7 +9,7 @@
  * os projetos existentes ficam num link discreto.
  *
  * Importação → Cortar silêncios → Dividir vídeo → Transições → Velocidade → Volume → Áudio → Legendas automáticas
- * → Modelos → Efeitos → Texto → Posição na tela → Efeitos do vídeo → Exportação.
+ * → Modelos → Efeitos → Texto → Posição na tela → Inserir mídia → Camadas → Efeitos do vídeo → Exportação.
  * O vídeo importado já entra na montagem. Os cortes sugeridos são
  * apresentados em tela cheia para ouvir e aprovar antes de salvar.
  * A regra da prévia vale para todos os cards: a prévia é só o vídeo +
@@ -43,6 +43,8 @@ import { VideoSections, sectionLabel, sectionTime } from "./components/VideoSect
 import { canDivideVideo, divideVideo } from "./editor/videoSections";
 import { VideoLooks } from "./components/VideoLooks";
 import { CreatorAudio } from "./components/CreatorAudio";
+import { InsertMediaCard, MediaLayersCard } from "./components/MediaLayers";
+import type { MediaLayer } from "./editor/mediaLayers";
 import type { AudioLayerKind } from "./editor/audioMix";
 import { OverlayPositions } from "./components/OverlayPositions";
 import SessionsPanel, {
@@ -157,6 +159,8 @@ const WIZARD_STEPS = [
   { id: "efeitos", label: "Efeitos de legenda" },
   { id: "texto", label: "Texto" },
   { id: "posicao", label: "Posição na tela" },
+  { id: "inserir-midia", label: "Inserir mídia" },
+  { id: "camadas", label: "Camadas" },
   { id: "visual", label: "Efeitos do vídeo" },
   { id: "publicacao", label: "Exportação" },
 ] as const;
@@ -215,7 +219,7 @@ export default function App() {
     [review, setReview] = useState<
       | null
       | {
-          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas" | "dividir" | "trecho" | "transicao" | "audio-position" | "audio-mix";
+          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas" | "dividir" | "trecho" | "transicao" | "audio-position" | "audio-mix" | "camada";
           range?: { start: number; end: number };
           draftStory: Story | null;
           divisionProject?: KiroProject;
@@ -230,6 +234,8 @@ export default function App() {
   const [visualSectionId, setVisualSectionId] = useState("");
   const [audioSectionId, setAudioSectionId] = useState("");
   const [audioStart, setAudioStart] = useState(0);
+  const [mediaSectionId, setMediaSectionId] = useState("");
+  const [mediaLayerId, setMediaLayerId] = useState("");
   const lastDivision = useRef<KiroProject | null>(null);
   const captionJob = useRef<AbortController | null>(null);
   const [speechState, setSpeechState] = useState<SpeechState | null>(null);
@@ -871,6 +877,44 @@ export default function App() {
       throw e;
     }
   };
+  const importMediaLayer = async (file: File) => {
+    const initial = current.current;
+    if (!initial.story || videoDuration(initial) <= 0) throw new Error("Importe um vídeo primeiro.");
+    const initialEpisodeId = initial.story.activeEpisodeId;
+    const section = mediaSectionId || undefined;
+    const id = crypto.randomUUID();
+    const info = await inspectFile(file);
+    const kind = info.type;
+    if (kind !== "image" && kind !== "video") throw new Error("Escolha uma foto ou um vídeo.");
+    if (kind === "video" && !info.duration) throw new Error("O vídeo não tem duração válida.");
+    try {
+      const path = await putMedia(id, file);
+      const saved = await getMediaBlob(id);
+      if (!saved?.size || saved.size !== file.size) throw new Error("Não foi possível salvar a mídia por inteiro.");
+      const p = current.current, s = p.story;
+      if (p.id !== initial.id || !s || s.activeEpisodeId !== initialEpisodeId || videoDuration(p) <= 0)
+        throw new Error("O projeto mudou. Escolha o trecho e tente inserir novamente.");
+      if (section && !p.tracks.some(t => t.type === "video" && t.clips.some(c => c.id === section)))
+        throw new Error("Esse trecho mudou. Escolha onde a mídia deve aparecer.");
+      const ep = activeEpisode(s);
+      const layer: MediaLayer = { id: crypto.randomUUID(), assetId: id,
+        name: info.name.replace(/\.[^.]+$/, ""), kind, sectionId: section, mediaDuration: info.duration,
+        x: 0, y: 24, scale: .5 };
+      const nextStory = updateEpisode(s, ep.id, { mediaLayers: [...(ep.mediaLayers ?? []), layer] });
+      edit(p => applyStoryToProject({ ...p, assets: [...p.assets, { ...info, id, path }] }, nextStory));
+      setMediaLayerId(layer.id);
+      void navigator.storage?.persist?.().catch(() => {});
+    } catch (e) {
+      await deleteMedia(id).catch(() => {});
+      throw e;
+    }
+  };
+  const changeMediaLayers = (fn: (layers: MediaLayer[]) => MediaLayer[]) => {
+    editStory(s => {
+      const ep = activeEpisode(s);
+      return updateEpisode(s, ep.id, { mediaLayers: fn(ep.mediaLayers ?? []) });
+    });
+  };
   const archiveAsset = (asset: MediaAsset, removeFromTimeline: boolean) => {
     const p = current.current;
     const usage = assetUsage(p, asset.id);
@@ -893,11 +937,13 @@ export default function App() {
     } else if (usage.clipIds.length) {
       next = removeClips(p, usage.clipIds, false);
     }
-    if (next.story?.episodes.some(ep => ep.audioLayers?.some(layer => layer.assetId === asset.id))) {
+    if (next.story?.episodes.some(ep => ep.audioLayers?.some(layer => layer.assetId === asset.id)
+        || ep.mediaLayers?.some(layer => layer.assetId === asset.id))) {
       const story = {
         ...next.story,
         episodes: next.story.episodes.map(ep => ({
           ...ep, audioLayers: ep.audioLayers?.filter(layer => layer.assetId !== asset.id),
+          mediaLayers: ep.mediaLayers?.filter(layer => layer.assetId !== asset.id),
         })),
       };
       next = applyStoryToProject(next, story);
@@ -934,7 +980,10 @@ export default function App() {
         used.filter((c) => c.assetId === id).reduce(
           (n, c) => Math.max(n, (c.sourceIn ?? 0) + c.duration * (c.speed ?? 1)), 0,
         ),
-        ...(p.story?.episodes.flatMap(ep => (ep.audioLayers ?? []).filter(c => c.assetId === id).map(c => c.duration)) ?? []),
+        ...(p.story?.episodes.flatMap(ep => [
+          ...(ep.audioLayers ?? []).filter(c => c.assetId === id).map(c => c.duration),
+          ...(ep.mediaLayers ?? []).filter(c => c.assetId === id).map(c => c.mediaDuration ?? 0),
+        ]) ?? []),
       );
       if (info.duration !== undefined && info.duration + 0.01 < required)
         throw new Error(
@@ -960,7 +1009,7 @@ export default function App() {
     }
   };
   const switchProject = async (p: KiroProject) => {
-    setAudioStart(0); setAudioSectionId("");
+    setAudioStart(0); setAudioSectionId(""); setMediaSectionId(""); setMediaLayerId("");
     setSectionId(""); setTextSectionId(""); setVisualSectionId(""); setTransitionId("");
     cancelSpeech();
     await enqueueSave(current.current);
@@ -989,7 +1038,8 @@ export default function App() {
           : v4 !== null ? oldV4 === 7 ? 10 : oldV4 >= 6 ? oldV4 + 1 : oldV4
             : v3 !== null ? oldV3 === 6 ? 10 : oldV3 >= 5 ? oldV3 + 2 : oldV3
               : previous === 5 ? 4 : previous === 6 ? 10 : previous;
-        const migrated = saved !== null ? n : n >= 4 ? n + 3 : n >= 2 ? n + 2 : n;
+        const withAudio = n >= 4 ? n + 3 : n >= 2 ? n + 2 : n;
+        const migrated = saved !== null ? n : withAudio >= 12 ? withAudio + 2 : withAudio;
         if (Number.isInteger(migrated) && migrated >= 0 && migrated < WIZARD_STEPS.length) destination = migrated;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
@@ -998,7 +1048,7 @@ export default function App() {
   };
   /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
   const newEpisode = () => {
-    setAudioStart(0); setAudioSectionId("");
+    setAudioStart(0); setAudioSectionId(""); setMediaSectionId(""); setMediaLayerId("");
     setSectionId(""); setTextSectionId(""); setVisualSectionId(""); setTransitionId("");
     const s = current.current.story ?? migrateLegacyProject(current.current);
     const ep = createEpisode(`Episódio ${s.episodes.length + 1}`);
@@ -1479,7 +1529,7 @@ export default function App() {
     .filter(at => at > divisionRange.start + .002 && at < divisionRange.end - .002) : [], [divisionRange, sections]);
   const joins = useMemo(() => videoJoins(sections), [sections]);
   const currentJoin = joins.find(join => join.id === transitionId) ?? joins[0];
-  const openLimitedReview = (kind: "dividir" | "trecho" | "transicao", start: number, end: number,
+  const openLimitedReview = (kind: "dividir" | "trecho" | "transicao" | "camada", start: number, end: number,
     at = start) => {
     setNotice("");
     setTime(at);
@@ -1513,6 +1563,12 @@ export default function App() {
     lastDivision.current = divisionMarks.length > 1 ? history.past.at(-2) ?? null : null;
     historyStep("undo");
   };
+  const layerClips = useMemo(() => new Map(project.tracks.filter(track => track.type === "overlay")
+    .flatMap(track => track.clips).map(clip => [clip.id, clip] as const)), [project.tracks]);
+  const mediaItems = useMemo(() => (episode?.mediaLayers ?? []).map(layer => {
+    const clip = layerClips.get(layer.id);
+    return { ...layer, start: clip?.start ?? 0, duration: clip?.duration ?? 0, outside: !clip };
+  }), [episode?.mediaLayers, layerClips]);
   const audioVideoEnd = videoDuration(project);
   const openAudioReview = (kind: "audio-position" | "audio-mix") => {
     if (!audioVideoEnd) return;
@@ -1749,6 +1805,39 @@ export default function App() {
         onPreview={reviewPosition} />}
       {stepFooter(i)}
     </>;
+    if (WIZARD_STEPS[i].id === "inserir-midia") return <>
+      {i === step && screen === "wizard" && <InsertMediaCard key={episode?.id}
+        sections={sections}
+        sectionId={mediaSectionId}
+        onSelectSection={setMediaSectionId}
+        items={mediaItems}
+        onImport={importMediaLayer}
+        onRemove={id => changeMediaLayers(layers => layers.filter(layer => layer.id !== id))}
+        canAdd={audioVideoEnd > 0}
+      />}
+      {stepFooter(i)}
+    </>;
+    if (WIZARD_STEPS[i].id === "camadas") return <>
+      {i === step && screen === "wizard" && <MediaLayersCard key={episode?.id}
+        items={mediaItems}
+        selectedId={mediaLayerId}
+        onSelect={setMediaLayerId}
+        onChange={(id, patch) => changeMediaLayers(layers => layers.map(layer => layer.id === id ? { ...layer, ...patch } : layer))}
+        onReorder={(id, direction) => changeMediaLayers(layers => {
+          const next = [...layers];
+          const from = next.findIndex(layer => layer.id === id);
+          let to = from + direction;
+          while (next[to] && !layerClips.has(next[to].id)) to += direction;
+          if (from >= 0 && next[to]) [next[from], next[to]] = [next[to], next[from]];
+          return next;
+        })}
+        onReview={id => {
+          const clip = layerClips.get(id);
+          if (clip) openLimitedReview("camada", clip.start, clip.start + clip.duration);
+        }}
+      />}
+      {stepFooter(i)}
+    </>;
     if (WIZARD_STEPS[i].id === "visual") return <>
       <VideoLooks look={visualSection?.videoLook ?? episode?.videoLook}
         onChange={videoLook => visualSection
@@ -1849,7 +1938,8 @@ export default function App() {
             aria-label={divisionRange ? "Marcar ponto de divisão" : review?.kind === "trecho" ? "Prévia do trecho"
               : review?.kind === "transicao" ? "Prévia da transição"
               : review?.kind === "audio-position" ? "Escolher início do áudio"
-              : review?.kind === "audio-mix" ? "Ouvir no vídeo" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
+              : review?.kind === "audio-mix" ? "Ouvir no vídeo"
+              : review?.kind === "camada" ? "Prévia da camada" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
           >
             <div className="review-card">
               <div className="review-overlay-video">
@@ -1912,8 +2002,9 @@ export default function App() {
                   setPlaying(false);
                   setReview(null);
                 }}>Voltar</button>
-              </div> : review?.kind === "trecho" || review?.kind === "transicao" ? <div className="review-overlay-actions">
-                <p className="panel-tip">{review.kind === "trecho" ? "Prévia só do trecho selecionado." : "Prévia só da passagem escolhida."}</p>
+              </div> : review?.kind === "trecho" || review?.kind === "transicao" || review?.kind === "camada" ? <div className="review-overlay-actions">
+                <p className="panel-tip">{review.kind === "trecho" ? "Prévia só do trecho selecionado."
+                  : review.kind === "camada" ? "Prévia do trecho com a camada inserida." : "Prévia só da passagem escolhida."}</p>
                 <button type="button" className="review-secondary" onClick={() => { setPlaying(false); setReview(null); }}>Voltar</button>
               </div> : review ? <div className="review-overlay-actions">
                 {review.kind === "corte-seco" && review.actualCut && (

@@ -32,7 +32,7 @@ const css = readFileSync(
 test("assistente tem 13 passos: Modelos e Efeitos separam Legendas automáticas de Texto", () => {
   assert.match(
     appSrc,
-    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "dividir", label: "Dividir vídeo" \},\n  \{ id: "transicoes", label: "Transições" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "audio", label: "Áudio" \},\n  \{ id: "legendas", label: "Legendas automáticas" \},\n  \{ id: "modelos", label: "Modelos" \},\n  \{ id: "efeitos", label: "Efeitos de legenda" \},\n  \{ id: "texto", label: "Texto" \},\n  \{ id: "posicao", label: "Posição na tela" \},\n  \{ id: "visual", label: "Efeitos do vídeo" \},\n  \{ id: "publicacao", label: "Exportação" \},/,
+    /\{ id: "importacao", label: "Importação" \},\n  \{ id: "corte-seco", label: "Cortar silêncios" \},\n  \{ id: "dividir", label: "Dividir vídeo" \},\n  \{ id: "transicoes", label: "Transições" \},\n  \{ id: "velocidade", label: "Velocidade" \},\n  \{ id: "volume", label: "Volume" \},\n  \{ id: "audio", label: "Áudio" \},\n  \{ id: "legendas", label: "Legendas automáticas" \},\n  \{ id: "modelos", label: "Modelos" \},\n  \{ id: "efeitos", label: "Efeitos de legenda" \},\n  \{ id: "texto", label: "Texto" \},\n  \{ id: "posicao", label: "Posição na tela" \},\n  \{ id: "inserir-midia", label: "Inserir mídia" \},\n  \{ id: "camadas", label: "Camadas" \},\n  \{ id: "visual", label: "Efeitos do vídeo" \},\n  \{ id: "publicacao", label: "Exportação" \},/,
   );
   assert.ok(!appSrc.includes('"escrita"'), "o passo Escrita não existe mais");
   assert.match(appSrc, /Passo \$\{i \+ 1\} de \$\{WIZARD_STEPS.length\}/);
@@ -41,7 +41,7 @@ test("assistente tem 13 passos: Modelos e Efeitos separam Legendas automáticas 
 test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — nenhuma automática", () => {
   assert.match(
     sessionsSrc,
-    /"corte-seco",\n  "dividir",\n  "transicoes",\n  "velocidade",\n  "volume",\n  "audio",\n  "legendas",\n  "modelos",\n  "efeitos",\n  "texto",\n  "posicao",\n  "visual",\n  "publicacao",/,
+    /"corte-seco",\n  "dividir",\n  "transicoes",\n  "velocidade",\n  "volume",\n  "audio",\n  "legendas",\n  "modelos",\n  "efeitos",\n  "texto",\n  "posicao",\n  "inserir-midia",\n  "camadas",\n  "visual",\n  "publicacao",/,
   );
   assert.match(sessionsSrc, /"corte-seco": \{ id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true \}/);
   assert.ok(!sessionsSrc.includes('| "escrita"'), "a sessão Escrita não existe mais no modelo");

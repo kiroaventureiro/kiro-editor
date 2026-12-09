@@ -291,6 +291,8 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "efeitos",
     "texto",
     "posicao",
+    "inserir-midia",
+    "camadas",
     "visual",
     "publicacao",
   ]);
@@ -662,6 +664,8 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
   assert.ok(q(scope, 'textarea[placeholder="Ex.: Episódio novo!"]'));
   await clickVisibleButton(scope, /Continuar para Posição na tela/, "Continuar para Posição na tela");
   assert.equal(qa(scope, ".timeline").length, 0);
+  await clickVisibleButton(scope, /Continuar para Inserir mídia/, "Continuar para Inserir mídia");
+  await clickVisibleButton(scope, /Continuar para Camadas/, "Continuar para Camadas");
   await clickVisibleButton(scope, /Continuar para Efeitos do vídeo/, "Continuar para Efeitos do vídeo");
   await clickVisibleButton(scope, /Continuar para Exportação/, "Continuar para Exportação");
   await waitFor(

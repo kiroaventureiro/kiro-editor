@@ -5,7 +5,7 @@ import { letterColor, letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useId, useEffect, useMemo, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
-import { Composition, isMediaLoadError } from "../editor/engine";
+import { Composition, fittedMedia, isMediaLoadError, placementAt } from "../editor/engine";
 import { activeAt, clamp, projectDuration } from "../editor/operations";
 import { formatTimeInput, parseTimeInput } from "../editor/timeparse";
 interface Props {
@@ -87,6 +87,8 @@ export default function Preview({
   const [nativeLook, setNativeLook] = useState<Clip["videoLook"]>();
   const videoLook = normalizeVideoLook(nativeLook ?? project.settings.videoLook);
   const nativeHost = useRef<HTMLDivElement>(null);
+  const nativeLayers = useRef<HTMLDivElement>(null);
+  const layerNodes = useRef(new Map<string, HTMLDivElement>());
   const nativeState = useRef<{ active: boolean; fit?: string; look?: Clip["videoLook"] }>({
     active: false,
     fit: undefined,
@@ -156,8 +158,10 @@ export default function Preview({
       .map((c) => [
         c.id,
         c.assetId,
+        c.type,
         project.assets.find((a) => a.id === c.assetId)?.path,
-      ]),
+      ])
+      .sort((a, b) => a[0]!.localeCompare(b[0]!)),
   );
   useEffect(() => {
     let cancelled = false;
@@ -204,6 +208,8 @@ export default function Preview({
       // O elemento <video> da prévia nativa morava no contêiner: tira
       // ele da tela ao trocar de composição (o dispose já limpou o src).
       nativeHost.current?.replaceChildren();
+      nativeLayers.current?.replaceChildren();
+      layerNodes.current.clear();
       if (nativeState.current.active) {
         nativeState.current = { active: false, fit: undefined };
         setNativeActive(false);
@@ -244,6 +250,58 @@ export default function Preview({
           if (host.firstChild !== native.element) host.replaceChildren(native.element);
         } else if (!native && host.firstChild) {
           host.replaceChildren();
+        }
+      }
+      const layerHost = nativeLayers.current;
+      if (layerHost) {
+        const layers = native ? engine.current?.activeNativeOverlays() ?? [] : [];
+        // Keep existing <video>s mounted when another layer enters or
+        // leaves. Rebuilding the whole stack can interrupt iPhone playback.
+        const wanted = new Set(layers.map(({ clip }) => clip.id));
+        for (const [id, node] of layerNodes.current) {
+          if (!wanted.has(id)) {
+            node.remove();
+            layerNodes.current.delete(id);
+          }
+        }
+        for (let i = 0; i < layers.length; i++) {
+          const { element, clip } = layers[i];
+          let node = layerNodes.current.get(clip.id);
+          if (!node) {
+            node = document.createElement("div");
+            node.dataset.overlayId = clip.id;
+            node.style.cssText = "position:absolute;pointer-events:none";
+            element.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:fill";
+            node.append(element);
+            layerNodes.current.set(clip.id, node);
+          }
+          if (layerHost.children[i] !== node) layerHost.insertBefore(node, layerHost.children[i] ?? null);
+          const video = element instanceof HTMLVideoElement;
+          const sw = video ? element.videoWidth : element.naturalWidth;
+          const sh = video ? element.videoHeight : element.naturalHeight;
+          if (sw && sh) {
+            const { width: w, height: h } = state.project.settings;
+            const size = fittedMedia(clip, sw, sh, w, h);
+            const pos = placementAt(clip, state.time);
+            node.style.left = `${50 + pos.x}%`;
+            node.style.top = `${50 + pos.y}%`;
+            node.style.width = `${100 * size.width / w}%`;
+            node.style.height = `${100 * size.height / h}%`;
+            node.style.transform = `translate(-50%, -50%) rotate(${pos.rotation}deg) scale(${pos.scale})`;
+            node.style.opacity = String(pos.opacity);
+            const keyed = clip.chromaKey === "green";
+            const picture = engine.current?.keyedOverlay(clip, element, sw, sh, 600);
+            const rendered = picture instanceof HTMLCanvasElement ? picture : null;
+            const existing = node.querySelector("canvas");
+            if (existing !== rendered) {
+              existing?.remove();
+              if (rendered) {
+                rendered.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+                node.append(rendered);
+              }
+            }
+            element.style.opacity = keyed ? "0" : "";
+          }
         }
       }
       if (
@@ -500,6 +558,8 @@ export default function Preview({
             ref={nativeHost}
             data-testid="preview-video"
           />
+          <div ref={nativeLayers} data-testid="preview-media-layers" aria-hidden="true"
+            style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none" }} />
           {transition && <div data-testid="video-transition-matte" aria-hidden="true"
             style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none",
               backgroundColor: transition.color, opacity: transition.opacity }} />}

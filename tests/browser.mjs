@@ -1,7 +1,7 @@
 /**
- * Teste e2e: o assistente tem 14 passos —
+ * Teste e2e: o assistente tem 16 passos —
  * Importação → Corte seco → Dividir vídeo → Transições → Velocidade → Volume → Áudio → Legendas → Modelos → Efeitos → Texto →
- * Posição na tela → Efeitos do vídeo → Exportação. A navegação usa os botões do rodapé de cada card
+ * Posição na tela → Inserir mídia → Camadas → Efeitos do vídeo → Exportação. A navegação usa os botões do rodapé de cada card
  * ("Continuar para …") e o atalho 0 para ir à Exportação; a
  * exportação abre pelo botão "Exportar vídeo" do último passo.
  * A prévia monta UMA instância por vez: nos cards de edição o vídeo é visto
@@ -447,6 +447,8 @@ try {
   await page.keyboard.press("8");
   assert.equal(await captionPosition.getByRole("button", { name: "Em cima" }).getAttribute("aria-pressed"), "true");
   assert.equal(await textPosition.getByRole("button", { name: "No meio" }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", {name:"Continuar para Inserir mídia"}).click();
+  await page.getByRole("button", {name:"Continuar para Camadas"}).click();
   await page.getByRole("button", { name: "Continuar para Efeitos do vídeo" }).click();
   const looks = page.getByRole("group", { name: "Estilos do vídeo" });
   assert.equal(await looks.getByRole("button", { name: "Original" }).getAttribute("aria-pressed"), "true");
@@ -672,7 +674,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 13; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 15; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(

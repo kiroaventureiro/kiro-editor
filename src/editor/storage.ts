@@ -1,5 +1,6 @@
 import type { KiroProject, MediaAsset } from "./types";
 import { isAudioLayer } from "./audioMix";
+import { isMediaLayer } from "./mediaLayers";
 const LAST = "kiro-editor-last-project";
 const urls = new Map<string, string>();
 let connection: Promise<IDBDatabase> | undefined;
@@ -262,6 +263,8 @@ export function validateProject(value: unknown): KiroProject {
         (c.volume ?? 1) > 1.5
       )
         throw new Error("Ajuste fora dos limites.");
+      if (c.chromaKey !== undefined && c.chromaKey !== "green")
+        throw new Error("Fundo de clipe inválido.");
       if (c.audioMuted !== undefined && typeof c.audioMuted !== "boolean")
         throw new Error("Ajuste de áudio inválido.");
       for (const key of ["text", "notes", "color"] as const)
@@ -281,6 +284,16 @@ export function validateProject(value: unknown): KiroProject {
       typeof s.activeEpisodeId !== "string"
     )
       throw new Error("História inválida no projeto.");
+    const mediaTypes = new Map(p.assets.map(asset => [asset.id, asset.type]));
+    for (const episode of p.story.episodes) {
+      if (episode?.mediaLayers === undefined) continue;
+      const layerIds = new Set<string>();
+      if (!Array.isArray(episode.mediaLayers) || episode.mediaLayers.some(layer => {
+        if (!isMediaLayer(layer) || mediaTypes.get(layer.assetId) !== layer.kind || layerIds.has(layer.id)) return true;
+        layerIds.add(layer.id);
+        return false;
+      })) throw new Error("Camada inválida no projeto.");
+    }
     const audioIds = new Set(p.assets.filter(asset => asset.type === "audio").map(asset => asset.id));
     for (const episode of p.story.episodes) {
       if (episode?.audioLayers === undefined) continue;

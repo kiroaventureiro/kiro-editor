@@ -5,6 +5,7 @@ import { letterColor, letterStyle } from "./letterStyles";
 import type { Clip, KiroProject } from "./types";
 import { activeAt, clamp, envelope, projectDuration } from "./operations";
 import { getMediaBlob } from "./storage";
+import { GreenScreenFrame } from "./chromaKey";
 
 /**
  * Falha ao carregar uma mídia na prévia/exportação — com o arquivo e o
@@ -43,7 +44,25 @@ export function isMediaLoadError(e: unknown): e is MediaLoadError {
  * para ele.
  */
 export function effectiveVolume(clip: Clip): number {
-  return clip.audioMuted === true ? 0 : clamp(clip.volume ?? 1, 0, 1.5);
+  return clip.type === "overlay" || clip.audioMuted === true ? 0 : clamp(clip.volume ?? 1, 0, 1.5);
+}
+
+/** Shared preview/export geometry. Percent offsets are relative to the whole frame. */
+export function placementAt(c: Clip, time: number) {
+  const progress = clamp((time - c.start) / c.duration, 0, 1);
+  const smooth = progress * progress * (3 - 2 * progress);
+  const lerp = (a: number, b: number | undefined) => a + ((b ?? a) - a) * smooth;
+  return {
+    x: lerp(c.x ?? 0, c.endX),
+    y: lerp(c.y ?? 0, c.endY),
+    scale: lerp(c.scale ?? 1, c.endScale),
+    rotation: c.rotation ?? 0,
+    opacity: clamp(c.opacity ?? 1, 0, 1) * envelope(c, time),
+  };
+}
+export function fittedMedia(c: Clip, sw: number, sh: number, w: number, h: number) {
+  const fit = c.fit === "preencher" ? Math.max(w / sw, h / sh) : Math.min(w / sw, h / sh);
+  return { width: sw * fit, height: sh * fit };
 }
 
 type Resource = HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
@@ -69,6 +88,8 @@ export class Composition {
   private lookRenderer?: VideoLookRenderer;
   private resources = new Map<string, Resource>();
   private gains = new Map<string, GainNode>();
+  private visualOnly = new Set<string>();
+  private greenFrames = new Map<string, GreenScreenFrame>();
   private pending = new Set<string>();
   private wantsPlay = new Set<string>();
   private context?: AudioContext;
@@ -103,6 +124,7 @@ export class Composition {
           // blob salvo, o erro é "missing" (com o arquivo e o motivo) em
           // vez de uma prévia preta sem explicação.
           const blob = await getMediaBlob(c.assetId);
+          if (this.disposed) return;
           if (!blob || blob.size === 0)
             throw new MediaLoadError(
               c.assetId ?? "",
@@ -116,16 +138,21 @@ export class Composition {
               ? new Image()
               : document.createElement(asset?.type ?? "video");
           this.resources.set(c.id, element);
+          if (c.type === "overlay") this.visualOnly.add(c.id);
           if (element instanceof HTMLImageElement) {
             element.src = url;
-            await element.decode();
+            try { await element.decode(); }
+            catch { throw new MediaLoadError(c.assetId, asset?.name ?? c.name, "unreadable"); }
             return;
           }
           // O preload vai ANTES do src: com o padrão (só metadados), o
           // navegador pode nunca buscar o primeiro quadro e a prévia
           // fica presa abaixo de readyState 2 até o tempo esgotar.
           element.preload = "auto";
-          if (element instanceof HTMLVideoElement) element.playsInline = true;
+          if (element instanceof HTMLVideoElement) {
+            element.playsInline = true;
+            if (c.type === "overlay") element.muted = true;
+          }
           element.src = url;
           {
             // Espera o canplay (readyState >= 3): o loadeddata (>= 2) só
@@ -208,7 +235,7 @@ export class Composition {
       this.context = new AudioContext();
       this.destination = this.context.createMediaStreamDestination();
       for (const [id, resource] of this.resources)
-        if (resource instanceof HTMLMediaElement) {
+        if (resource instanceof HTMLMediaElement && !this.visualOnly.has(id)) {
           resource.volume = 1;
           const source = this.context.createMediaElementSource(resource),
             gain = this.context.createGain();
@@ -301,6 +328,30 @@ export class Composition {
       }
     return null;
   }
+  keyedOverlay(clip: Clip, source: HTMLVideoElement | HTMLImageElement, sw: number, sh: number, limit: number) {
+    if (clip.chromaKey !== "green") {
+      this.greenFrames.delete(clip.id);
+      return source;
+    }
+    let frame = this.greenFrames.get(clip.id);
+    if (!frame) {
+      frame = new GreenScreenFrame();
+      this.greenFrames.set(clip.id, frame);
+    }
+    return frame.render(source, sw, sh, limit);
+  }
+  activeNativeOverlays(): { clip: Clip; element: HTMLVideoElement | HTMLImageElement }[] {
+    const active: { clip: Clip; element: HTMLVideoElement | HTMLImageElement }[] = [];
+    for (const track of this.project.tracks) {
+      if (track.type !== "overlay" || track.muted) continue;
+      for (const clip of track.clips) {
+        if (clip.type !== "overlay" || !activeAt(clip, this.targetTime)) continue;
+        const element = this.resources.get(clip.id);
+        if (element instanceof HTMLVideoElement || element instanceof HTMLImageElement) active.push({ clip, element });
+      }
+    }
+    return active;
+  }
   retryPlayback() {
     this.failure = undefined;
     this.abortStreak = 0;
@@ -312,7 +363,7 @@ export class Composition {
       for (const c of track.clips) {
         const media = this.resources.get(c.id);
         if (!(media instanceof HTMLMediaElement)) continue;
-        const active = activeAt(c, time);
+        const active = activeAt(c, time) && (c.type !== "overlay" || !track.muted);
         const volume = effectiveVolume(c);
         const audible = active && !track.muted && volume > 0;
         const gain = this.gains.get(c.id);
@@ -346,7 +397,7 @@ export class Composition {
         // vídeo toca sozinho e o relógio da prévia lê o currentTime dele.
         // Parado (scrub), a busca é imediata — retargetar o seek é o
         // comportamento certo ao arrastar o tempo.
-        const threshold = playing ? 0.5 : 0.001;
+        const threshold = playing ? (c.type === "overlay" ? 0.13 : 0.5) : 0.001;
         if (
           !(playing && media.seeking) &&
           Math.abs(media.currentTime - target) > threshold
@@ -419,24 +470,24 @@ export class Composition {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     };
-    for (const track of this.project.tracks) {
+    // Media layers are in front of the main video, with transitions and
+    // captions above them. Keep insertion order within each track.
+    const tracks = this.project.tracks;
+    for (const track of [
+      ...tracks.filter(t => t.type !== "overlay" && t.type !== "text"),
+      ...tracks.filter(t => t.type === "overlay"),
+      ...tracks.filter(t => t.type === "text"),
+    ]) {
       if (track.type === "text") drawMatte();
-      if (track.muted && track.type === "text") continue;
+      if (track.muted && (track.type === "text" || track.type === "overlay")) continue;
       for (const c of track.clips) {
         if (!activeAt(c, time) || c.type === "audio") continue;
-        const progress = clamp((time - c.start) / c.duration, 0, 1);
-        const smooth = progress * progress * (3 - 2 * progress);
-        const lerp = (a: number, b: number | undefined) =>
-          a + ((b ?? a) - a) * smooth;
+        const pos = placementAt(c, time);
         ctx.save();
-        ctx.globalAlpha = clamp(c.opacity ?? 1, 0, 1) * envelope(c, time);
-        ctx.translate(
-          w / 2 + (lerp(c.x ?? 0, c.endX) * w) / 100,
-          h / 2 + (lerp(c.y ?? 0, c.endY) * h) / 100,
-        );
-        ctx.rotate(((c.rotation ?? 0) * Math.PI) / 180);
-        const scale = lerp(c.scale ?? 1, c.endScale);
-        ctx.scale(scale, scale);
+        ctx.globalAlpha = pos.opacity;
+        ctx.translate(w / 2 + pos.x * w / 100, h / 2 + pos.y * h / 100);
+        ctx.rotate(pos.rotation * Math.PI / 180);
+        ctx.scale(pos.scale, pos.scale);
         if (c.type === "text") {
           const size = ((c.fontSize ?? 6) * Math.min(w, h)) / 100;
           if (c.captionEffect && c.captionEffect !== "none") {
@@ -493,21 +544,12 @@ export class Composition {
             if (sw && sh) {
               // Fase 1: "preencher" cobre o quadro (corta as bordas); o
               // padrão "conter" mostra a mídia inteira, com barras.
-              const fit =
-                c.fit === "preencher"
-                  ? Math.max(w / sw, h / sh)
-                  : Math.min(w / sw, h / sh);
+              const { width, height } = fittedMedia(c, sw, sh, w, h);
               const look = normalizeVideoLook(c.videoLook ?? this.project.settings.videoLook);
               const picture = source instanceof HTMLVideoElement && c.type === "video" && source.readyState >= 2 && !isOriginalLook(look)
-                ? (this.lookRenderer ??= new VideoLookRenderer()).filter(source, look, sw * fit, sh * fit)
-                : source;
-              ctx.drawImage(
-                picture,
-                (-sw * fit) / 2,
-                (-sh * fit) / 2,
-                sw * fit,
-                sh * fit,
-              );
+                ? (this.lookRenderer ??= new VideoLookRenderer()).filter(source, look, width, height)
+                : c.type === "overlay" ? this.keyedOverlay(c, source, sw, sh, opts?.skipUnready ? 600 : 960) : source;
+              if (picture) ctx.drawImage(picture, -width / 2, -height / 2, width, height);
             }
           }
         }
@@ -532,6 +574,8 @@ export class Composition {
     this.lookRenderer?.dispose();
     this.resources.clear();
     this.gains.clear();
+    this.visualOnly.clear();
+    this.greenFrames.clear();
     for (const url of this.mediaUrls.values()) URL.revokeObjectURL(url);
     this.mediaUrls.clear();
     void this.context?.close();

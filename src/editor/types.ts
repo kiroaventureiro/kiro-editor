@@ -27,6 +27,7 @@ export interface Clip {
   volume?: number;
   /** Silencia só este clipe, preservando seu ganho ao reativar o som. */
   audioMuted?: boolean;
+  chromaKey?: "green";
   speed?: number;
   text?: string;
   x?: number;

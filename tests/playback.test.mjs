@@ -50,8 +50,8 @@ test("sync() não busca enquanto o vídeo já está buscando (tocando)", () => {
   assert.match(engineSrc, /!\(playing && media\.seeking\)/);
 });
 
-test("sync() só reposiciona tocando quando a deriva passa de 0,5 s", () => {
-  assert.match(engineSrc, /const threshold = playing \? 0\.5 : 0\.001;/);
+test("sync() mantém a tolerância do vídeo principal e sincroniza camadas com mais precisão", () => {
+  assert.match(engineSrc, /const threshold = playing \? \(c\.type === "overlay" \? 0\.13 : 0\.5\) : 0\.001;/);
 });
 
 test("AbortError só vira erro visível depois de 3 aborts seguidos", () => {
