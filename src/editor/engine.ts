@@ -1,3 +1,4 @@
+import { transitionFrame, transitionWindows } from "./videoTransitions";
 import { isOriginalLook, normalizeVideoLook, VideoLookRenderer } from "./videoLooks";
 import { captionFrame } from "./captionEffects";
 import { letterColor, letterStyle } from "./letterStyles";
@@ -83,7 +84,10 @@ export class Composition {
   constructor(
     public project: KiroProject,
     public canvas: HTMLCanvasElement,
-  ) {}
+  ) {
+    this.visualTransitions = transitionWindows(project.tracks, project.settings.videoTransitions);
+  }
+  private visualTransitions: ReturnType<typeof transitionWindows>;
   async prepare() {
     const assets = new Map(this.project.assets.map((a) => [a.id, a]));
     await Promise.all(
@@ -245,6 +249,9 @@ export class Composition {
     }
   }
   update(project: KiroProject) {
+    if (this.project.tracks !== project.tracks || this.project.settings.videoTransitions !== project.settings.videoTransitions) {
+      this.visualTransitions = transitionWindows(project.tracks, project.settings.videoTransitions);
+    }
     this.project = project;
   }
   /**
@@ -400,7 +407,19 @@ export class Composition {
       h = this.canvas.height;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
+    const transition = transitionFrame(this.visualTransitions, time);
+    let matteDrawn = false;
+    const drawMatte = () => {
+      if (!transition || matteDrawn) return;
+      matteDrawn = true;
+      ctx.save();
+      ctx.globalAlpha = transition.opacity;
+      ctx.fillStyle = transition.color;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    };
     for (const track of this.project.tracks) {
+      if (track.type === "text") drawMatte();
       if (track.muted && track.type === "text") continue;
       for (const c of track.clips) {
         if (!activeAt(c, time) || c.type === "audio") continue;
@@ -494,6 +513,7 @@ export class Composition {
         ctx.restore();
       }
     }
+    drawMatte();
   }
   pause() {
     this.wantsPlay.clear();

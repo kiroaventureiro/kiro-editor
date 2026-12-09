@@ -240,7 +240,7 @@ test("remover cena mostra as dependências, mas não bloqueia", () => {
 test("sessões v2: Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação — todas de verdade", () => {
   assert.deepEqual(
     sessions.SESSION_ORDER,
-    ["corte-seco", "dividir", "velocidade", "volume", "legendas", "modelos", "efeitos", "texto", "posicao", "visual", "publicacao"],
+    ["corte-seco", "dividir", "transicoes", "velocidade", "volume", "legendas", "modelos", "efeitos", "texto", "posicao", "visual", "publicacao"],
   );
   for (const id of sessions.SESSION_ORDER)
     assert.equal(sessions.SESSION_META[id].available, true);

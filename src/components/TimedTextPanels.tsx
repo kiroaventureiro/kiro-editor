@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { LETTER_STYLE_IDS, LETTER_STYLES, type LetterStyleId } from "../editor/letterStyles";
 import type { SpeechQuality } from "../editor/transcription";
 import type { TimedText } from "../editor/timedText";
@@ -59,7 +59,8 @@ export function SpeechPanel({ cues, stale, state, available, onGenerate, onCance
   </section>;
 }
 
-export function TextPanel({ cues, duration, onChange, onPreview, segment }: {
+export function TextPanel({ cues, duration, onChange, onPreview, segment, scopeControl }: {
+  scopeControl?: ReactNode;
   segment?: { clipId: string; start: number; end: number; label: string };
   cues: TimedText[]; duration: number; onChange: (cues: TimedText[]) => void; onPreview: () => void;
 }) {
@@ -71,6 +72,7 @@ export function TextPanel({ cues, duration, onChange, onPreview, segment }: {
     <div className="session-body">
       <h2>Texto</h2>
       <p className="panel-tip">Escreva um título, aviso ou chamada no vídeo. Isso não altera as legendas da fala.</p>
+      {scopeControl}
       {segment && <p className="panel-tip">Tempo preenchido para {segment.label}. Você pode ajustar o início e o fim.</p>}
       <label className="timed-field">Texto na tela
         <textarea value={text} maxLength={120} onChange={e => setText(e.target.value)} rows={2} placeholder="Ex.: Episódio novo!" />

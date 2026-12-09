@@ -282,6 +282,7 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
   assert.deepEqual(sessions.SESSION_ORDER, [
     "corte-seco",
     "dividir",
+    "transicoes",
     "velocidade",
     "volume",
     "legendas",
@@ -583,6 +584,7 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
     () => /Dividir vídeo/.test(visibleStep(scope)),
     "pular o corte avança para Dividir vídeo",
   );
+  await clickVisibleButton(scope, /Continuar para Transições/, "Continuar para Transições");
   await clickVisibleButton(scope, /Continuar para Velocidade/, "Continuar para Velocidade");
 
   // Velocidade: 1,25× encurta 22,4 s para 17,9 s (a linha do card mostra).

@@ -98,6 +98,7 @@ export interface Episode {
   scenes: Scene[];
   exportPresetId?: string;
   videoLook?: import("./videoLooks").VideoLook;
+  videoTransitions?: Record<string, import("./videoTransitions").VideoTransitionId>;
   caption?: string;
   hashtags?: string;
   /** Beat cuja imagem é a capa do episódio (Publicação, Fase 1). */
@@ -439,7 +440,7 @@ export function applyStoryToProject(
   return {
     ...project,
     story,
-    settings: { ...project.settings, videoLook: episode?.videoLook },
+    settings: { ...project.settings, videoLook: episode?.videoLook, videoTransitions: episode?.videoTransitions },
     tracks: generateTimeline(story, project),
     updatedAt: new Date().toISOString(),
   };

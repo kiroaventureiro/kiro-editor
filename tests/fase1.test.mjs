@@ -223,6 +223,7 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
   for (const id of [
     "corte-seco",
     "dividir",
+    "transicoes",
     "velocidade",
     "volume",
     "legendas",
@@ -238,6 +239,7 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
   assert.deepEqual(sessions.SESSION_ORDER, [
     "corte-seco",
     "dividir",
+    "transicoes",
     "velocidade",
     "volume",
     "legendas",

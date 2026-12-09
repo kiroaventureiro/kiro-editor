@@ -1,8 +1,9 @@
+import { transitionFrame, transitionWindows } from "../editor/videoTransitions";
 import { lookFilter, lookKernel, normalizeVideoLook } from "../editor/videoLooks";
 import { captionFrame } from "../editor/captionEffects";
 import { letterColor, letterStyle } from "../editor/letterStyles";
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { useId, useEffect, useRef, useState } from "react";
+import { useId, useEffect, useMemo, useRef, useState } from "react";
 import type { Clip, KiroProject } from "../editor/types";
 import { Composition, isMediaLoadError } from "../editor/engine";
 import { activeAt, clamp, projectDuration } from "../editor/operations";
@@ -10,6 +11,7 @@ import { formatTimeInput, parseTimeInput } from "../editor/timeparse";
 interface Props {
   project: KiroProject;
   time: number;
+  range?: { start: number; end: number };
   playing: boolean;
   onTime: (time: number) => void;
   onPlaying: (playing: boolean) => void;
@@ -46,7 +48,8 @@ interface Props {
 }
 export default function Preview({
   project,
-  time,
+  time: requestedTime,
+  range,
   playing,
   onTime,
   onPlaying,
@@ -64,6 +67,15 @@ export default function Preview({
   minimal = false,
   onRepairMedia,
 }: Props) {
+  const duration = projectDuration(project);
+  const rangeStart = range ? clamp(range.start, 0, duration) : 0;
+  const rangeEnd = range ? clamp(range.end, rangeStart, duration) : duration;
+  // Seek to the final frame inside the range, never into the following clip.
+  const seekEnd = range ? Math.max(rangeStart, rangeEnd - Math.min(1 / project.settings.fps, (rangeEnd - rangeStart) / 2)) : duration;
+  const time = clamp(requestedTime, rangeStart, seekEnd);
+  const windows = useMemo(() => transitionWindows(project.tracks, project.settings.videoTransitions),
+    [project.tracks, project.settings.videoTransitions]);
+  const transition = transitionFrame(windows, time);
   const canvas = useRef<HTMLCanvasElement>(null),
     engine = useRef<Composition | undefined>(undefined),
     seekVersion = useRef(0);
@@ -80,8 +92,8 @@ export default function Preview({
     fit: undefined,
   });
   const [nativeActive, setNativeActive] = useState(false);
-  const latest = useRef({ project, time, playing, onTime, onPlaying });
-  latest.current = { project, time, playing, onTime, onPlaying };
+  const latest = useRef({ project, time, playing, onTime, onPlaying, rangeStart, rangeEnd, seekEnd, bounded: !!range });
+  latest.current = { project, time, playing, onTime, onPlaying, rangeStart, rangeEnd, seekEnd, bounded: !!range };
   const gesturePlayback = useRef<Composition | null>(null);
   const playIntent = useRef(0);
   const [audioError, setAudioError] = useState("");
@@ -126,10 +138,11 @@ export default function Preview({
       setTimeText(formatTimeInput(time));
       return;
     }
-    onTime(result.value);
-    setTimeText(formatTimeInput(result.value));
+    const next = clamp(result.value, rangeStart, seekEnd);
+    onTime(next);
+    setTimeText(formatTimeInput(next));
     setTimeNote(
-      result.clamped
+      next !== result.value ? "Tempo limitado ao trecho da prévia." : result.clamped
         ? `Tempo limitado ao fim do vídeo (${duration.toFixed(2)} s).`
         : "",
     );
@@ -137,7 +150,6 @@ export default function Preview({
   const drag = useRef<
     { x: number; y: number; cx: number; cy: number } | undefined
   >(undefined);
-  const duration = projectDuration(project);
   const resourceKey = JSON.stringify(
     project.tracks
       .flatMap((t) => t.clips)
@@ -250,7 +262,7 @@ export default function Preview({
       if (state.playing && needsPlaybackGesture() && gesturePlayback.current !== engine.current) {
         state.onPlaying(false);
       } else if (state.playing) {
-        const duration = projectDuration(state.project);
+        const duration = state.rangeEnd;
         // O tempo vem do vídeo ativo (engine.videoTime): se o vídeo está
         // parado decodificando, os números param junto — antes, o relógio
         // de parede avançava mesmo com a imagem congelada. Sem vídeo
@@ -258,16 +270,22 @@ export default function Preview({
         const videoTime = engine.current?.videoTime() ?? null;
         let next: number;
         if (videoTime !== null) {
-          next = clamp(videoTime, 0, duration);
+          next = clamp(videoTime, state.rangeStart, duration);
           wallTime.current = null;
         } else {
           const base = wallTime.current ?? state.time;
           next = Math.min(duration, base + (now - previous) / 1000);
           wallTime.current = next;
         }
+        const reachedEnd = next >= (state.bounded ? state.seekEnd : duration);
+        if (state.bounded && reachedEnd) {
+          next = state.seekEnd;
+          state.playing = false;
+          engine.current?.pause();
+        }
         state.time = next;
         try {
-          engine.current?.sync(next, true);
+          engine.current?.sync(next, !state.bounded || !reachedEnd);
         } catch (e) {
           setStatus(e instanceof Error ? e.message : "Falha na reprodução.");
           state.onPlaying(false);
@@ -305,11 +323,11 @@ export default function Preview({
             setStatus("");
           }
         }
-        if (now - lastPublished > 30 || next >= duration) {
+        if (now - lastPublished > 30 || reachedEnd) {
           state.onTime(next);
           lastPublished = now;
         }
-        if (next >= duration) state.onPlaying(false);
+        if (reachedEnd) state.onPlaying(false);
       } else {
         engine.current?.pause();
         wallTime.current = null;
@@ -350,7 +368,7 @@ export default function Preview({
       return;
     }
     if (!next || !ready) return;
-    const start = time >= duration ? 0 : time;
+    const start = time >= seekEnd - (range ? .001 : 0) ? rangeStart : time;
     if (start !== time) onTime(start);
     setAudioError("");
     setStatus("");
@@ -482,6 +500,9 @@ export default function Preview({
             ref={nativeHost}
             data-testid="preview-video"
           />
+          {transition && <div data-testid="video-transition-matte" aria-hidden="true"
+            style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none",
+              backgroundColor: transition.color, opacity: transition.opacity }} />}
           {captionClip?.text && (
             <div className="preview-native-caption" aria-hidden="true"
               style={{ top: `${50 + (captionClip.y ?? 31)}%`, opacity: motion?.alpha,
@@ -574,7 +595,7 @@ export default function Preview({
       <div className="transport">
         <button
           aria-label="Voltar um quadro"
-          onClick={() => onTime(Math.max(0, time - 1 / project.settings.fps))}
+          onClick={() => onTime(Math.max(rangeStart, time - 1 / project.settings.fps))}
         >
           <SkipBack size={17} />
         </button>
@@ -589,7 +610,7 @@ export default function Preview({
         <button
           aria-label="Avançar um quadro"
           onClick={() =>
-            onTime(Math.min(duration, time + 1 / project.settings.fps))
+            onTime(Math.min(seekEnd, time + 1 / project.settings.fps))
           }
         >
           <SkipForward size={17} />
@@ -618,7 +639,7 @@ export default function Preview({
               // então preencher o campo sem sair dele nunca movia a prévia.
               const result = parseTimeInput(next, duration);
               if (result.ok) {
-                onTime(result.value);
+                onTime(clamp(result.value, rangeStart, seekEnd));
                 if (result.clamped)
                   setTimeNote(
                     `Tempo limitado ao fim do vídeo (${duration.toFixed(2)} s).`,
@@ -626,7 +647,7 @@ export default function Preview({
               }
             }}
           />
-          <span>/ {duration.toFixed(2)} s</span>
+          <span>/ {rangeEnd.toFixed(2)} s</span>
           {timeNote && <span className="time-note">{timeNote}</span>}
         </label>
       </div>

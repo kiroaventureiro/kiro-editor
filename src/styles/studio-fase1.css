@@ -1594,3 +1594,9 @@ body {
 
 /* The card scrolls as a unit; the title list must not shrink to a sliver. */
 .wizard-card .text-manual-list { flex-shrink: 0; max-height: none; overflow: visible; }
+
+.wizard-card .transition-grid > button { align-content: start; }
+.transition-grid small { color: var(--muted); padding: 0 3px 2px; font-weight: 500; line-height: 1.3; }
+.transition-sample { display: block; height: 31px; border-radius: 6px; background: linear-gradient(90deg, #815be4 50%, #f99547 50%); }
+.transition-sample[data-transition="black"] { background: linear-gradient(90deg, #815be4, #000 50%, #f99547); }
+.transition-sample[data-transition="white"] { background: linear-gradient(90deg, #815be4, #fff 50%, #f99547); }

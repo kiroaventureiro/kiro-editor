@@ -57,6 +57,7 @@ export interface Track {
 }
 
 export interface ProjectSettings {
+  videoTransitions?: Record<string, import("./videoTransitions").VideoTransitionId>;
   videoLook?: import("./videoLooks").VideoLook;
   width: number;
   height: number;

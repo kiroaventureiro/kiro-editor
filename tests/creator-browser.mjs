@@ -124,6 +124,7 @@ try {
   assert.ok(Math.abs(restoredLength - 6) < .1);
 
   await step.getByRole("button", { name: "Continuar para Dividir vídeo" }).click();
+  await step.getByRole("button", { name: "Continuar para Transições" }).click();
   await step.getByRole("button", { name: "Continuar para Velocidade" }).click();
   await step.getByRole("button", { name: "Continuar para Volume" }).click();
   const volume = step.getByRole("group", { name: "Volume do vídeo" });
@@ -148,6 +149,7 @@ try {
     await review.getByRole("button", { name: "Voltar", exact: true }).click();
   }
   await step.getByRole("button", { name: "Voltar para Velocidade" }).click();
+  await step.getByRole("button", { name: "Voltar para Transições" }).click();
   await step.getByRole("button", { name: "Voltar para Dividir vídeo" }).click();
   await step.getByRole("button", { name: "Voltar para Cortar silêncios" }).click();
   await step.getByRole("button", { name: "Voltar para Importação" }).click();
