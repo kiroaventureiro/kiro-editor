@@ -8,7 +8,7 @@
  * mínima — só o logo, uma linha curta e UM botão para começar a edição;
  * os projetos existentes ficam num link discreto.
  *
- * Importação → Cortar silêncios → Dividir vídeo → Transições → Velocidade → Volume → Legendas automáticas
+ * Importação → Cortar silêncios → Dividir vídeo → Transições → Velocidade → Volume → Áudio → Legendas automáticas
  * → Modelos → Efeitos → Texto → Posição na tela → Efeitos do vídeo → Exportação.
  * O vídeo importado já entra na montagem. Os cortes sugeridos são
  * apresentados em tela cheia para ouvir e aprovar antes de salvar.
@@ -42,6 +42,8 @@ import { videoJoins, type VideoTransitionId } from "./editor/videoTransitions";
 import { VideoSections, sectionLabel, sectionTime } from "./components/VideoSections";
 import { canDivideVideo, divideVideo } from "./editor/videoSections";
 import { VideoLooks } from "./components/VideoLooks";
+import { CreatorAudio } from "./components/CreatorAudio";
+import type { AudioLayerKind } from "./editor/audioMix";
 import { OverlayPositions } from "./components/OverlayPositions";
 import SessionsPanel, {
   type DryCutPanelState,
@@ -136,6 +138,10 @@ const dryCutBasis = (beat: Beat) => JSON.stringify([
   beat.clip.speed, speechSpansFromBeat(beat),
 ]);
 const cutTime = (seconds: number) => `${seconds.toFixed(2).replace(".", ",")} s`;
+const lastAudioFrame = (p: KiroProject) => {
+  const duration = videoDuration(p);
+  return Math.max(0, duration - Math.min(duration, 1 / p.settings.fps));
+};
 
 /** Os passos do assistente — um card por vez, sempre nesta ordem. */
 const WIZARD_STEPS = [
@@ -145,6 +151,7 @@ const WIZARD_STEPS = [
   { id: "transicoes", label: "Transições" },
   { id: "velocidade", label: "Velocidade" },
   { id: "volume", label: "Volume" },
+  { id: "audio", label: "Áudio" },
   { id: "legendas", label: "Legendas automáticas" },
   { id: "modelos", label: "Modelos" },
   { id: "efeitos", label: "Efeitos de legenda" },
@@ -153,6 +160,12 @@ const WIZARD_STEPS = [
   { id: "visual", label: "Efeitos do vídeo" },
   { id: "publicacao", label: "Exportação" },
 ] as const;
+
+// Existing keyboard shortcuts still target the same cards after adding Áudio.
+const SHORTCUT_STEPS = [
+  "publicacao", "corte-seco", "velocidade", "volume", "legendas", "modelos", "efeitos", "texto", "posicao", "visual",
+] as const;
+const stepIndex = (id: string) => WIZARD_STEPS.findIndex(step => step.id === id);
 
 function resumeKey(p: KiroProject) {
   return `kiro-editor-step-v5:${p.id}:${p.story?.activeEpisodeId ?? "default"}`;
@@ -202,8 +215,7 @@ export default function App() {
     [review, setReview] = useState<
       | null
       | {
-          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas" | "dividir" | "trecho" | "transicao";
-          sectionId?: string;
+          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas" | "dividir" | "trecho" | "transicao" | "audio-position" | "audio-mix";
           range?: { start: number; end: number };
           draftStory: Story | null;
           divisionProject?: KiroProject;
@@ -217,6 +229,7 @@ export default function App() {
   const [textSectionId, setTextSectionId] = useState("");
   const [visualSectionId, setVisualSectionId] = useState("");
   const [audioSectionId, setAudioSectionId] = useState("");
+  const [audioStart, setAudioStart] = useState(0);
   const lastDivision = useRef<KiroProject | null>(null);
   const captionJob = useRef<AbortController | null>(null);
   const [speechState, setSpeechState] = useState<SpeechState | null>(null);
@@ -703,7 +716,7 @@ export default function App() {
       } else if (/^[0-9]$/.test(e.key)) {
         // 1–9 percorrem os cards de edição; 0 abre Exportação.
         e.preventDefault();
-        goStep(e.key === "0" ? WIZARD_STEPS.length - 1 : Number(e.key) + (e.key === "1" ? 0 : 2));
+        goStep(stepIndex(SHORTCUT_STEPS[Number(e.key)]));
       } else if (e.key === "Enter" && !target.closest("button")) {
         // Enter avança um passo no assistente (nunca com a revisão aberta).
         if (screen === "wizard" && !review) {
@@ -832,6 +845,32 @@ export default function App() {
     }
     void navigator.storage?.persist?.().catch(() => {});
   };
+  const importAudioLayer = async (file: File, kind: AudioLayerKind) => {
+    const initial = current.current;
+    if (!initial.story || videoDuration(initial) <= 0) throw new Error("Importe um vídeo primeiro.");
+    const initialEpisodeId = initial.story.activeEpisodeId;
+    const id = crypto.randomUUID();
+    const info = await inspectFile(file);
+    if (info.type !== "audio" || !info.duration) throw new Error("Escolha um arquivo de áudio compatível.");
+    const duration = info.duration;
+    try {
+      const path = await putMedia(id, file);
+      const saved = await getMediaBlob(id);
+      if (!saved?.size || saved.size !== file.size) throw new Error("Não foi possível salvar o áudio por inteiro.");
+      const p = current.current, s = p.story;
+      if (p.id !== initial.id || !s || s.activeEpisodeId !== initialEpisodeId || videoDuration(p) <= 0)
+        throw new Error("O projeto mudou. Escolha o ponto e tente inserir novamente.");
+      const ep = activeEpisode(s);
+      const start = clamp(audioStart, 0, lastAudioFrame(p));
+      const layer = { id: crypto.randomUUID(), assetId: id, name: info.name.replace(/\.[^.]+$/, ""), kind, start, duration };
+      const nextStory = updateEpisode(s, ep.id, { audioLayers: [...(ep.audioLayers ?? []), layer] });
+      edit(p => applyStoryToProject({ ...p, assets: [...p.assets, { ...info, id, path }] }, nextStory));
+      void navigator.storage?.persist?.().catch(() => {});
+    } catch (e) {
+      await deleteMedia(id).catch(() => {});
+      throw e;
+    }
+  };
   const archiveAsset = (asset: MediaAsset, removeFromTimeline: boolean) => {
     const p = current.current;
     const usage = assetUsage(p, asset.id);
@@ -853,6 +892,15 @@ export default function App() {
       next = applyStoryToProject(p, story);
     } else if (usage.clipIds.length) {
       next = removeClips(p, usage.clipIds, false);
+    }
+    if (next.story?.episodes.some(ep => ep.audioLayers?.some(layer => layer.assetId === asset.id))) {
+      const story = {
+        ...next.story,
+        episodes: next.story.episodes.map(ep => ({
+          ...ep, audioLayers: ep.audioLayers?.filter(layer => layer.assetId !== asset.id),
+        })),
+      };
+      next = applyStoryToProject(next, story);
     }
     // The original must still exist after reloading to make cut restoration real.
     edit(() => ({
@@ -882,8 +930,11 @@ export default function App() {
         ...(p.story?.episodes.flatMap((ep) => ep.scenes.flatMap((sc) => sc.beats.map((b) => b.clip))) ?? []),
         ...(p.story?.cutLog.filter((c) => !c.restored).map((c) => c.beat.clip) ?? []),
       ];
-      const required = used.filter((c) => c.assetId === id).reduce(
-        (n, c) => Math.max(n, (c.sourceIn ?? 0) + c.duration * (c.speed ?? 1)), 0,
+      const required = Math.max(
+        used.filter((c) => c.assetId === id).reduce(
+          (n, c) => Math.max(n, (c.sourceIn ?? 0) + c.duration * (c.speed ?? 1)), 0,
+        ),
+        ...(p.story?.episodes.flatMap(ep => (ep.audioLayers ?? []).filter(c => c.assetId === id).map(c => c.duration)) ?? []),
       );
       if (info.duration !== undefined && info.duration + 0.01 < required)
         throw new Error(
@@ -909,6 +960,7 @@ export default function App() {
     }
   };
   const switchProject = async (p: KiroProject) => {
+    setAudioStart(0); setAudioSectionId("");
     setSectionId(""); setTextSectionId(""); setVisualSectionId(""); setTransitionId("");
     cancelSpeech();
     await enqueueSave(current.current);
@@ -933,11 +985,12 @@ export default function App() {
         const previous = legacy === null ? Number.NaN : Number(legacy);
         const oldV3 = Number(v3);
         const oldV4 = Number(v4);
-        const n = saved !== null ? WIZARD_STEPS.findIndex(s => s.id === saved)
+        const n = saved !== null ? stepIndex(saved)
           : v4 !== null ? oldV4 === 7 ? 10 : oldV4 >= 6 ? oldV4 + 1 : oldV4
             : v3 !== null ? oldV3 === 6 ? 10 : oldV3 >= 5 ? oldV3 + 2 : oldV3
               : previous === 5 ? 4 : previous === 6 ? 10 : previous;
-        if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = saved === null && n >= 2 ? n + 2 : n;
+        const migrated = saved !== null ? n : n >= 4 ? n + 3 : n >= 2 ? n + 2 : n;
+        if (Number.isInteger(migrated) && migrated >= 0 && migrated < WIZARD_STEPS.length) destination = migrated;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
     setScreen("wizard");
@@ -945,6 +998,7 @@ export default function App() {
   };
   /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
   const newEpisode = () => {
+    setAudioStart(0); setAudioSectionId("");
     setSectionId(""); setTextSectionId(""); setVisualSectionId(""); setTransitionId("");
     const s = current.current.story ?? migrateLegacyProject(current.current);
     const ep = createEpisode(`Episódio ${s.episodes.length + 1}`);
@@ -1426,12 +1480,12 @@ export default function App() {
   const joins = useMemo(() => videoJoins(sections), [sections]);
   const currentJoin = joins.find(join => join.id === transitionId) ?? joins[0];
   const openLimitedReview = (kind: "dividir" | "trecho" | "transicao", start: number, end: number,
-    sectionId?: string, at = start) => {
+    at = start) => {
     setNotice("");
     setTime(at);
     setPlaying(false);
     // Playback does not change across a division; keep the open decoder.
-    setReview({ kind, sectionId, range: { start, end }, draftStory: null,
+    setReview({ kind, range: { start, end }, draftStory: null,
       divisionProject: kind === "dividir" ? current.current : undefined });
   };
   const changeVideoTransition = (value: VideoTransitionId) => {
@@ -1458,6 +1512,14 @@ export default function App() {
   const undoDivision = () => {
     lastDivision.current = divisionMarks.length > 1 ? history.past.at(-2) ?? null : null;
     historyStep("undo");
+  };
+  const audioVideoEnd = videoDuration(project);
+  const openAudioReview = (kind: "audio-position" | "audio-mix") => {
+    if (!audioVideoEnd) return;
+    setNotice("");
+    setPlaying(false);
+    setTime(kind === "audio-position" ? clamp(audioStart, 0, lastAudioFrame(project)) : 0);
+    setReview({ kind, draftStory: null, range: { start: 0, end: audioVideoEnd } });
   };
   const panelProps = {
     onUpdateBeat: updateBeat,
@@ -1489,12 +1551,11 @@ export default function App() {
     transitionMode: episode?.transitionMode ?? "corte-seco",
     onTransitionModeChange: changeTransitionMode,
     onReviewVideo: () => {
-      if (step === 1) openDryCutReview();
-      else if (step === 4) openReview("velocidade");
-      else if (step === 5) openReview("volume");
-      else if (step === 6) openReview("legendas");
-      else if (step === 7) openReview("legendas");
-      else if (step === 8) previewCaptionEffect();
+      const id = WIZARD_STEPS[step].id;
+      if (id === "corte-seco") openDryCutReview();
+      else if (id === "velocidade" || id === "volume") openReview(id);
+      else if (id === "legendas" || id === "modelos") openReview("legendas");
+      else if (id === "efeitos") previewCaptionEffect();
     },
   };
   const stepFooter = (i: number) => (
@@ -1531,7 +1592,7 @@ export default function App() {
   const stepBody = (i: number) => {
     // A prévia só monta no passo ativo — nunca junto com a revisão.
     const showPreview = i === step && !review && !exporting && screen === "wizard";
-    if (i === 0)
+    if (WIZARD_STEPS[i].id === "importacao")
       return (
         <>
           <MediaLibrary
@@ -1547,48 +1608,48 @@ export default function App() {
               return Math.max(usage.clipIds.length, usage.beatIds.length);
             }}
           />
-          {stepFooter(0)}
+          {stepFooter(i)}
         </>
       );
     // Corte seco: trabalha por trás, propõe antes de aplicar, revisa o
     // vídeo em tela cheia. O "Trabalhando…" aparece no topo do card.
-    if (i === 1)
+    if (WIZARD_STEPS[i].id === "corte-seco")
       return (
         <>
           {story && (
             <SessionsPanel story={story} session="corte-seco" {...panelProps} />
           )}
-          {stepFooter(1)}
+          {stepFooter(i)}
         </>
       );
     // Velocidade: 5 presets de um toque; a legenda acompanha sozinha.
-    if (i === 2) return <>
+    if (WIZARD_STEPS[i].id === "dividir") return <>
       <VideoSections clips={sections} selected={selectedSection} onSelect={setSectionId}
         onMark={() => selectedSection && openLimitedReview("dividir", selectedSection.start,
-          selectedSection.start + selectedSection.duration, selectedSection.id, selectedSection.start + selectedSection.duration / 2)}
+          selectedSection.start + selectedSection.duration, selectedSection.start + selectedSection.duration / 2)}
         onPreview={() => selectedSection && openLimitedReview("trecho", selectedSection.start,
-          selectedSection.start + selectedSection.duration, selectedSection.id)}
+          selectedSection.start + selectedSection.duration)}
         onUndo={lastDivision.current && history.past.at(-1) === lastDivision.current ? () => historyStep("undo") : undefined} />
-      {stepFooter(2)}
+      {stepFooter(i)}
     </>;
-    if (i === 3) return <>
+    if (WIZARD_STEPS[i].id === "transicoes") return <>
       <VideoTransitionPanel joins={joins} selected={currentJoin} value={currentJoin && episode?.videoTransitions?.[currentJoin.id]}
         onSelect={setTransitionId} onChange={changeVideoTransition}
         onPreview={() => currentJoin && openLimitedReview("transicao", Math.max(currentJoin.left.start, currentJoin.at - 1.25),
           Math.min(currentJoin.right.start + currentJoin.right.duration, currentJoin.at + 1.25))} />
-      {stepFooter(3)}
+      {stepFooter(i)}
     </>;
-    if (i === 4)
+    if (WIZARD_STEPS[i].id === "velocidade")
       return (
         <>
           {story && (
             <SessionsPanel story={story} session="velocidade" {...panelProps} />
           )}
-          {stepFooter(4)}
+          {stepFooter(i)}
         </>
       );
     // Volume: cinco porcentagens com 100% no centro.
-    if (i === 5)
+    if (WIZARD_STEPS[i].id === "volume")
       return (
         <>
           {story && (
@@ -1615,10 +1676,26 @@ export default function App() {
                 </>
               )} />
           )}
-          {stepFooter(5)}
+          {stepFooter(i)}
         </>
       );
-    if (i === 6)
+    if (WIZARD_STEPS[i].id === "audio") return <>
+      {i === step && screen === "wizard" && <CreatorAudio
+        key={episode?.id}
+        canAdd={audioVideoEnd > 0}
+        position={clamp(audioStart, 0, lastAudioFrame(project))}
+        items={(episode?.audioLayers ?? []).map(layer => ({ ...layer, outside: layer.start >= audioVideoEnd }))}
+        onImport={importAudioLayer}
+        onChoosePosition={() => openAudioReview("audio-position")}
+        onReview={() => openAudioReview("audio-mix")}
+        onRemove={id => editStory(s => {
+          const ep = activeEpisode(s);
+          return updateEpisode(s, ep.id, { audioLayers: ep.audioLayers?.filter(layer => layer.id !== id) });
+        })}
+      />}
+      {stepFooter(i)}
+    </>;
+    if (WIZARD_STEPS[i].id === "legendas")
       return (
         <>
           {episode && <SpeechPanel key={episode.id} cues={episode.speechCaptions?.cues ?? []}
@@ -1628,23 +1705,23 @@ export default function App() {
             onChange={cues => episode.speechCaptions && updateEpisodeFields({ speechCaptions: { ...episode.speechCaptions, cues } })}
             onPreview={() => openReview("legendas")} onImport={file => void importCaptions(file)}
           />}
-          {stepFooter(6)}
+          {stepFooter(i)}
         </>
       );
-    if (i === 7) {
+    if (WIZARD_STEPS[i].id === "modelos") {
       return <>
         {episode && <CaptionModels selected={episode.captionLetterStyle} hasCaptions={!!firstCaption}
           onSelect={captionLetterStyle => updateEpisodeFields({ captionLetterStyle })}
           onPreview={() => firstCaption && openReview("legendas", firstCaption.start + Math.min(.1, firstCaption.duration / 2))} />}
-        {stepFooter(7)}
+        {stepFooter(i)}
       </>;
     }
-    if (i === 8) return <>
+    if (WIZARD_STEPS[i].id === "efeitos") return <>
       {episode && <CaptionEffects selected={episode.captionEffect} hasCaptions={!!firstCaption}
         onSelect={captionEffect => updateEpisodeFields({ captionEffect })} onPreview={previewCaptionEffect} />}
-      {stepFooter(8)}
+      {stepFooter(i)}
     </>;
-    if (i === 9)
+    if (WIZARD_STEPS[i].id === "texto")
       return (
         <>
           {episode && <TextPanel key={episode.id + ":" + (textSection?.id ?? "")} cues={episode.manualText ?? []}
@@ -1659,10 +1736,10 @@ export default function App() {
             duration={videoDuration(project)}
             onChange={manualText => updateEpisodeFields({ manualText })}
             onPreview={() => reviewPosition(episode.manualText?.[0]?.id)} />}
-          {stepFooter(9)}
+          {stepFooter(i)}
         </>
       );
-    if (i === 10) return <>
+    if (WIZARD_STEPS[i].id === "posicao") return <>
       {episode && <OverlayPositions key={episode.id} captions={!!firstCaption}
         texts={episode.manualText ?? []} captionPosition={episode.captionPosition}
         onCaptionChange={captionPosition => updateEpisodeFields({ captionPosition })}
@@ -1670,9 +1747,9 @@ export default function App() {
           manualText: episode.manualText?.map(c => c.id === id ? { ...c, position } : c),
         })}
         onPreview={reviewPosition} />}
-      {stepFooter(10)}
+      {stepFooter(i)}
     </>;
-    if (i === 11) return <>
+    if (WIZARD_STEPS[i].id === "visual") return <>
       <VideoLooks look={visualSection?.videoLook ?? episode?.videoLook}
         onChange={videoLook => visualSection
           ? editStory(s => updateBeatClip(s, visualSection.id, { videoLook }))
@@ -1696,7 +1773,7 @@ export default function App() {
           </div>
         </>}
       </VideoLooks>
-      {stepFooter(11)}
+      {stepFooter(i)}
     </>;
     return <>
       {showPreview && (
@@ -1705,12 +1782,12 @@ export default function App() {
         </div>
       )}
       {!format && <p className="panel-tip">Este navegador não consegue exportar o vídeo.</p>}
-      {stepFooter(12)}
+      {stepFooter(i)}
     </>;
   };
   const stepWidthClass = (i: number) => {
-    if (i === 12) return "wizard-card-xwide";
-    if (i === 6) return "wizard-card-wide";
+    if (WIZARD_STEPS[i].id === "publicacao") return "wizard-card-xwide";
+    if (WIZARD_STEPS[i].id === "legendas") return "wizard-card-wide";
     return "";
   };
 
@@ -1770,7 +1847,9 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-label={divisionRange ? "Marcar ponto de divisão" : review?.kind === "trecho" ? "Prévia do trecho"
-              : review?.kind === "transicao" ? "Prévia da transição" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
+              : review?.kind === "transicao" ? "Prévia da transição"
+              : review?.kind === "audio-position" ? "Escolher início do áudio"
+              : review?.kind === "audio-mix" ? "Ouvir no vídeo" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
           >
             <div className="review-card">
               <div className="review-overlay-video">
@@ -1815,6 +1894,24 @@ export default function App() {
                     setReview(null);
                   }}>{divisionMarks.length ? "Concluir divisões" : "Voltar"}</button>
                 </div>
+              </div> : review?.kind === "audio-position" || review?.kind === "audio-mix" ? <div className="review-overlay-actions manual-cut">
+                {review.kind === "audio-position" && <>
+                  <p className="panel-tip">Mova a agulha até onde o próximo áudio deve começar.</p>
+                  <div className="division-playhead">
+                    <input type="range" aria-label="Início do próximo áudio" step="any" min={0} max={lastAudioFrame(project)}
+                      value={clamp(time, 0, lastAudioFrame(project))}
+                      onChange={e => { setPlaying(false); setTime(e.currentTarget.valueAsNumber); }} />
+                  </div>
+                  <button type="button" className="primary" onClick={() => {
+                    setAudioStart(clamp(frameTime(time, project.settings.fps), 0, lastAudioFrame(project)));
+                    setPlaying(false);
+                    setReview(null);
+                  }}>Usar este ponto</button>
+                </>}
+                <button type="button" className="review-secondary" onClick={() => {
+                  setPlaying(false);
+                  setReview(null);
+                }}>Voltar</button>
               </div> : review?.kind === "trecho" || review?.kind === "transicao" ? <div className="review-overlay-actions">
                 <p className="panel-tip">{review.kind === "trecho" ? "Prévia só do trecho selecionado." : "Prévia só da passagem escolhida."}</p>
                 <button type="button" className="review-secondary" onClick={() => { setPlaying(false); setReview(null); }}>Voltar</button>

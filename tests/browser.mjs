@@ -1,6 +1,6 @@
 /**
- * Teste e2e: o assistente tem 13 passos —
- * Importação → Corte seco → Dividir vídeo → Transições → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
+ * Teste e2e: o assistente tem 14 passos —
+ * Importação → Corte seco → Dividir vídeo → Transições → Velocidade → Volume → Áudio → Legendas → Modelos → Efeitos → Texto →
  * Posição na tela → Efeitos do vídeo → Exportação. A navegação usa os botões do rodapé de cada card
  * ("Continuar para …") e o atalho 0 para ir à Exportação; a
  * exportação abre pelo botão "Exportar vídeo" do último passo.
@@ -241,6 +241,7 @@ try {
     .getByRole("button", { name: "Ver o vídeo", exact: true })
     .first()
     .waitFor();
+  await page.getByRole("button", {name: "Continuar para Áudio", exact: true}).click();
   await page
     .getByRole("button", { name: "Continuar para Legendas automáticas", exact: true })
     .click();
@@ -671,7 +672,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 12; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 13; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(

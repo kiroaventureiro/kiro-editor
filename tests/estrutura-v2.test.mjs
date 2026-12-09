@@ -285,6 +285,7 @@ test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes �
     "transicoes",
     "velocidade",
     "volume",
+    "audio",
     "legendas",
     "modelos",
     "efeitos",
@@ -646,9 +647,11 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
     "a revisão do volume abre",
   );
   await clickButton(scope, /Aprovar e continuar/, "Aprovar e continuar");
+  await waitFor(() => /Áudio/.test(visibleStep(scope)), "aprovar o volume avança para Áudio");
+  await clickVisibleButton(scope, /Continuar para Legendas automáticas/, "Continuar para Legendas automáticas");
   await waitFor(
     () => /Legendas automáticas/.test(visibleStep(scope)),
-    "aprovar o volume avança para Legendas automáticas",
+    "Áudio avança para Legendas automáticas",
   );
   assert.ok(q(scope, 'input[aria-label="Importar legendas SRT"]'));
   await clickVisibleButton(scope, /Continuar para Modelos/, "Continuar para Modelos");

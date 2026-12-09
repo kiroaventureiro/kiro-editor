@@ -26,7 +26,11 @@ export function assetUsage(
         for (const beat of scene.beats)
           if (beat.clip.assetId === assetId) beatIds.push(beat.id);
   }
-  return { assetId, clipIds, beatIds };
+  const allClipIds = new Set(clipIds);
+  for (const episode of story?.episodes ?? [])
+    for (const layer of episode.audioLayers ?? [])
+      if (layer.assetId === assetId) allClipIds.add(layer.id);
+  return { assetId, clipIds: [...allClipIds], beatIds };
 }
 
 /** Does removing the asset from the library also affect the montage? */

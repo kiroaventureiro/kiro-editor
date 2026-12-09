@@ -1,5 +1,6 @@
 import { cleanProject, getMediaBlob, hydrate, saveProjectWithMedia, validateProject } from "./storage";
 import type { Clip, KiroProject } from "./types";
+import { isAudioLayer } from "./audioMix";
 
 const MAGIC = new TextEncoder().encode("KIROPRJ1");
 const PREFIX_BYTES = MAGIC.length + 4;
@@ -53,7 +54,13 @@ function copyProjectWithNewAssetIds(project: KiroProject, ids: Map<string, strin
     story: story ? {
       ...story,
       episodes: story.episodes.map((ep) => ({
-        ...ep, scenes: ep.scenes.map((sc) => ({
+        ...ep, audioLayers: ep.audioLayers?.map(layer => {
+          if (!isAudioLayer(layer)) throw new Error("A cópia tem um áudio inválido.");
+          const assetId = ids.get(layer.assetId);
+          if (!assetId) throw new Error("A edição aponta para um áudio ausente.");
+          return { ...layer, assetId };
+        }),
+        scenes: ep.scenes.map((sc) => ({
           ...sc, beats: sc.beats.map((b) => ({ ...b, clip: clip(b.clip) })),
         })),
       })),

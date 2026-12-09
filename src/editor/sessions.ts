@@ -11,6 +11,7 @@ export type SessionId =
   | "transicoes"
   | "velocidade"
   | "volume"
+  | "audio"
   | "cortes"
   | "legendas"
   | "modelos"
@@ -34,6 +35,7 @@ export const SESSION_ORDER: SessionId[] = [
   "transicoes",
   "velocidade",
   "volume",
+  "audio",
   "legendas",
   "modelos",
   "efeitos",
@@ -49,6 +51,7 @@ export const SESSION_META: Record<SessionId, SessionMeta> = {
   transicoes: { id: "transicoes", label: "Transições", shortcut: "", available: true },
   velocidade: { id: "velocidade", label: "Velocidade", shortcut: "2", available: true },
   volume: { id: "volume", label: "Volume", shortcut: "3", available: true },
+  audio: { id: "audio", label: "Áudio", shortcut: "", available: true },
   cortes: { id: "cortes", label: "Montagem avançada", shortcut: "", available: true },
   legendas: { id: "legendas", label: "Legendas automáticas", shortcut: "4", available: true },
   modelos: { id: "modelos", label: "Modelos", shortcut: "5", available: true },
@@ -77,6 +80,7 @@ export function sessionStatus(story: Story, session: SessionId): SessionStatus {
   if (session === "volume") {
     return episode?.volumeLevel !== undefined ? "feita" : "em andamento";
   }
+  if (session === "audio") return episode?.audioLayers?.length ? "feita" : "em andamento";
   if (session === "modelos") return episode?.captionLetterStyle ? "feita" : "em andamento";
   if (session === "efeitos") return episode?.captionEffect ? "feita" : "em andamento";
   if (session === "posicao") return episode?.captionPosition || episode?.manualText?.some(c => c.position) ? "feita" : "em andamento";

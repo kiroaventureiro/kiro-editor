@@ -45,6 +45,7 @@ try {
   console.log("At: speed");
   await step.getByRole("button", { name: "Continuar para Volume" }).click();
   console.log("At: volume");
+  await step.getByRole("button", { name: "Continuar para Áudio" }).click();
   await step.getByRole("button", { name: "Continuar para Legendas automáticas" }).click();
   console.log("At: captions");
   await step.getByLabel("Modo de transcrição").selectOption(process.env.KIRO_SPEECH_QUALITY ?? "fast");

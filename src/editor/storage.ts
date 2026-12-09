@@ -1,4 +1,5 @@
 import type { KiroProject, MediaAsset } from "./types";
+import { isAudioLayer } from "./audioMix";
 const LAST = "kiro-editor-last-project";
 const urls = new Map<string, string>();
 let connection: Promise<IDBDatabase> | undefined;
@@ -280,6 +281,16 @@ export function validateProject(value: unknown): KiroProject {
       typeof s.activeEpisodeId !== "string"
     )
       throw new Error("História inválida no projeto.");
+    const audioIds = new Set(p.assets.filter(asset => asset.type === "audio").map(asset => asset.id));
+    for (const episode of p.story.episodes) {
+      if (episode?.audioLayers === undefined) continue;
+      const layerIds = new Set<string>();
+      if (!Array.isArray(episode.audioLayers) || episode.audioLayers.some(layer => {
+        if (!isAudioLayer(layer) || !audioIds.has(layer.assetId) || layerIds.has(layer.id)) return true;
+        layerIds.add(layer.id);
+        return false;
+      })) throw new Error("Áudio inserido inválido no projeto.");
+    }
   }
   return {
     ...p,
