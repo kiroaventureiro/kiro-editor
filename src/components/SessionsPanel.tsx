@@ -12,7 +12,7 @@
  * por vez (o vídeo já está pronto: não se escreve fala). A exportação
  * tem seu próprio card com prévia e download direto.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { type SessionId } from "../editor/sessions";
 import {
   activeEpisode,
@@ -84,6 +84,7 @@ interface SessionsPanelProps {
   /** O nível de volume escolhido (undefined = ainda não escolhido). */
   volumeLevel: VolumeLevel | undefined;
   onVolumeChange: (level: VolumeLevel) => void;
+  clipAudioControls?: ReactNode;
   /** Como as cenas emendam no passo Cortes. */
   transitionMode: TransitionMode;
   onTransitionModeChange: (mode: TransitionMode) => void;
@@ -327,6 +328,7 @@ export default function SessionsPanel(props: SessionsPanelProps) {
           <p className="panel-tip" role="status">
             Volume do vídeo: {volumePercent(props.volumeLevel)}%{volumePercent(props.volumeLevel) === 100 ? " (original)." : "."}
           </p>
+          {props.clipAudioControls}
           <button className="primary" onClick={props.onReviewVideo}>
             Ver o vídeo
           </button>

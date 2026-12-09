@@ -206,6 +206,7 @@ export default function App() {
           sectionId?: string;
           range?: { start: number; end: number };
           draftStory: Story | null;
+          divisionProject?: KiroProject;
           sourceStory?: Story;
           actualCut?: { seconds: number; count: number };
           manual?: boolean;
@@ -215,6 +216,7 @@ export default function App() {
   const [transitionId, setTransitionId] = useState("");
   const [textSectionId, setTextSectionId] = useState("");
   const [visualSectionId, setVisualSectionId] = useState("");
+  const [audioSectionId, setAudioSectionId] = useState("");
   const lastDivision = useRef<KiroProject | null>(null);
   const captionJob = useRef<AbortController | null>(null);
   const [speechState, setSpeechState] = useState<SpeechState | null>(null);
@@ -1415,7 +1417,12 @@ export default function App() {
   const selectedSection = sections.find(c => c.id === sectionId) ?? sections[0];
   const textSection = sections.find(c => c.id === textSectionId);
   const visualSection = sections.find(c => c.id === visualSectionId);
-  const splitSection = review?.kind === "dividir" ? sections.find(c => c.id === review.sectionId) : undefined;
+  const audioSection = sections.find(c => c.id === audioSectionId) ?? selectedSection;
+  const mutedSections = sections.filter(c => c.audioMuted === true).length;
+  const divisionRange = review?.kind === "dividir" ? review.range : undefined;
+  const divisionMarks = useMemo(() => divisionRange ? sections
+    .map(clip => clip.start)
+    .filter(at => at > divisionRange.start + .002 && at < divisionRange.end - .002) : [], [divisionRange, sections]);
   const joins = useMemo(() => videoJoins(sections), [sections]);
   const currentJoin = joins.find(join => join.id === transitionId) ?? joins[0];
   const openLimitedReview = (kind: "dividir" | "trecho" | "transicao", start: number, end: number,
@@ -1423,7 +1430,9 @@ export default function App() {
     setNotice("");
     setTime(at);
     setPlaying(false);
-    setReview({ kind, sectionId, range: { start, end }, draftStory: null });
+    // Playback does not change across a division; keep the open decoder.
+    setReview({ kind, sectionId, range: { start, end }, draftStory: null,
+      divisionProject: kind === "dividir" ? current.current : undefined });
   };
   const changeVideoTransition = (value: VideoTransitionId) => {
     if (!currentJoin) return;
@@ -1433,6 +1442,7 @@ export default function App() {
     updateEpisodeFields({ videoTransitions });
   };
   const splitAt = frameTime(time, project.settings.fps);
+  const splitSection = divisionRange ? sections.find(clip => canDivideVideo(clip, splitAt)) : undefined;
   const applyDivision = () => {
     const source = current.current;
     if (!source.story || !splitSection) return;
@@ -1442,9 +1452,12 @@ export default function App() {
     edit(p => applyStoryToProject(p, result.story));
     setSectionId(result.secondId);
     setTransitionId(result.secondId);
-    setReview(null);
+    setTime(splitAt);
     setPlaying(false);
-    setNotice("Vídeo dividido em dois trechos. Nada foi removido.");
+  };
+  const undoDivision = () => {
+    lastDivision.current = divisionMarks.length > 1 ? history.past.at(-2) ?? null : null;
+    historyStep("undo");
   };
   const panelProps = {
     onUpdateBeat: updateBeat,
@@ -1579,7 +1592,28 @@ export default function App() {
       return (
         <>
           {story && (
-            <SessionsPanel story={story} session="volume" {...panelProps} />
+            <SessionsPanel story={story} session="volume" {...panelProps}
+              clipAudioControls={audioSection && (
+                <>
+                  {sections.length > 1 && <label className="timed-field">Clipe para silenciar
+                    <select value={audioSection.id} onChange={e => setAudioSectionId(e.currentTarget.value)}>
+                      {sections.map((clip, i) => (
+                        <option key={clip.id} value={clip.id}>
+                          {sectionLabel(clip, i)}{clip.audioMuted === true ? " · sem som" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>}
+                  <button type="button" onClick={() => editStory(s => updateBeatClip(s, audioSection.id, {
+                    audioMuted: audioSection.audioMuted === true ? undefined : true,
+                  }))}>
+                    {audioSection.audioMuted === true ? "Reativar som do clipe" : "Silenciar clipe"}
+                  </button>
+                  {audioSection.audioMuted === true && (
+                    <p className="panel-tip" role="status">Clipe sem som. Os outros áudios não mudam.</p>
+                  )}
+                </>
+              )} />
           )}
           {stepFooter(5)}
         </>
@@ -1735,7 +1769,7 @@ export default function App() {
             className="review-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label={splitSection ? "Marcar ponto de divisão" : review?.kind === "trecho" ? "Prévia do trecho"
+            aria-label={divisionRange ? "Marcar ponto de divisão" : review?.kind === "trecho" ? "Prévia do trecho"
               : review?.kind === "transicao" ? "Prévia da transição" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
           >
             <div className="review-card">
@@ -1746,21 +1780,41 @@ export default function App() {
                   project={
                     review?.draftStory
                       ? applyStoryToProject(project, review.draftStory)
-                      : project
+                      : review?.divisionProject ?? project
                   }
                 />
               </div>
-              {splitSection ? <div className="review-overlay-actions manual-cut">
-                <p className="panel-tip">Escolha o ponto. A imagem e o áudio ficam nos dois lados da divisão.</p>
-                <input className="manual-cut-scrub" type="range" aria-label="Ponto de divisão"
-                  min={splitSection.start} max={splitSection.start + splitSection.duration} step="any"
-                  value={clamp(time, splitSection.start, splitSection.start + splitSection.duration)}
-                  onChange={e => { setPlaying(false); setTime(e.currentTarget.valueAsNumber); }} />
-                <p className="manual-cut-summary">Dividir em {sectionTime(splitAt)}</p>
+              {divisionRange ? <div className="review-overlay-actions manual-cut">
+                <p className="panel-tip">Toque ou arraste a agulha. Você pode dividir várias vezes sem sair daqui.</p>
+                <div className="division-playhead">
+                  <div className="division-ticks" aria-hidden="true">
+                    {divisionMarks.map(at => (
+                      <span key={at} style={{ left: `${(at - divisionRange.start) / (divisionRange.end - divisionRange.start) * 100}%` }} />
+                    ))}
+                  </div>
+                  <input type="range" aria-label="Ponto de divisão" aria-valuetext={sectionTime(splitAt)}
+                    min={divisionRange.start} max={divisionRange.end} step="any"
+                    value={clamp(time, divisionRange.start, divisionRange.end)}
+                    onChange={e => { setPlaying(false); setTime(e.currentTarget.valueAsNumber); }} />
+                </div>
+                <p className="manual-cut-summary">
+                  <span>Posição: {sectionTime(splitAt)}</span>
+                  <span role="status">{divisionMarks.length > 0
+                    ? `${divisionMarks.length + 1} trechos` : "Nenhuma divisão"}</span>
+                </p>
                 <button type="button" className="primary" onClick={applyDivision}
-                  disabled={!canDivideVideo(splitSection, splitAt)}>Dividir aqui</button>
-                <button type="button" className="review-secondary"
-                  onClick={() => { setPlaying(false); setReview(null); }}>Voltar</button>
+                  disabled={!splitSection}>Dividir aqui</button>
+                <div className="section-actions">
+                  {divisionMarks.length > 0 && history.past.length > 0 && (
+                    <button type="button" className="review-secondary" onClick={undoDivision}>
+                      Desfazer última divisão
+                    </button>
+                  )}
+                  <button type="button" className="review-secondary" onClick={() => {
+                    setPlaying(false);
+                    setReview(null);
+                  }}>{divisionMarks.length ? "Concluir divisões" : "Voltar"}</button>
+                </div>
               </div> : review?.kind === "trecho" || review?.kind === "transicao" ? <div className="review-overlay-actions">
                 <p className="panel-tip">{review.kind === "trecho" ? "Prévia só do trecho selecionado." : "Prévia só da passagem escolhida."}</p>
                 <button type="button" className="review-secondary" onClick={() => { setPlaying(false); setReview(null); }}>Voltar</button>
@@ -1771,7 +1825,10 @@ export default function App() {
                   </p>
                 )}
                 {review.kind === "volume" && (
-                  <p className="review-volume">Volume do vídeo: {volumePercent(episode?.volumeLevel)}% do original</p>
+                  <p className="review-volume">
+                    Volume do vídeo: {volumePercent(episode?.volumeLevel)}% do original
+                    {mutedSections > 0 && ` · ${mutedSections} ${mutedSections === 1 ? "clipe sem som" : "clipes sem som"}`}
+                  </p>
                 )}
                 <button className="primary" onClick={confirmReview}>
                   Aprovar e continuar

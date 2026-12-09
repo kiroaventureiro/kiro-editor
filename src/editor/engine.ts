@@ -43,7 +43,7 @@ export function isMediaLoadError(e: unknown): e is MediaLoadError {
  * para ele.
  */
 export function effectiveVolume(clip: Clip): number {
-  return clamp(clip.volume ?? 1, 0, 1.5);
+  return clip.audioMuted === true ? 0 : clamp(clip.volume ?? 1, 0, 1.5);
 }
 
 type Resource = HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
@@ -313,17 +313,18 @@ export class Composition {
         const media = this.resources.get(c.id);
         if (!(media instanceof HTMLMediaElement)) continue;
         const active = activeAt(c, time);
-        const audible = active && !track.muted;
+        const volume = effectiveVolume(c);
+        const audible = active && !track.muted && volume > 0;
         const gain = this.gains.get(c.id);
         if (gain) {
           media.muted = false;
           gain.gain.value = audible
-            ? effectiveVolume(c) * envelope(c, time)
+            ? volume * envelope(c, time)
             : 0;
         } else {
           media.muted = !audible;
           media.volume = audible
-            ? clamp(effectiveVolume(c), 0, 1) * envelope(c, time)
+            ? clamp(volume, 0, 1) * envelope(c, time)
             : 0;
         }
         if (active && playing) this.wantsPlay.add(c.id);

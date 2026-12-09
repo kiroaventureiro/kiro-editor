@@ -107,18 +107,48 @@ try {
   await page
     .getByRole("button", { name: "Não cortar os silêncios", exact: true })
     .click();
-  const divide = async () => {
-    await page.getByRole("button", {name: "Escolher ponto de divisão"}).click();
+  const divide = async (several = false) => {
+    await page.getByRole("button", {name: "Marcar divisões"}).click();
     const marker = page.getByRole("dialog", {name: "Marcar ponto de divisão"});
-    await marker.getByRole("slider", {name: "Ponto de divisão"}).fill("1.5");
-    await marker.getByRole("button", {name: "Dividir aqui"}).click();
+    const needle = marker.getByRole("slider", {name: "Ponto de divisão"});
+    const split = marker.getByRole("button", {name: "Dividir aqui"});
+    await needle.fill("1.5");
+    await split.click();
+    await marker.getByRole("status").getByText("2 trechos", {exact: true}).waitFor();
+    assert.ok(await split.isDisabled(), "the same boundary cannot be added again");
+    if (several) {
+      const box = await needle.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.height >= 44);
+      // A tap to the left, then drag to a point on the other side of
+      // the original division, all without leaving the open decoder.
+      const x = fraction => box.x + box.width * fraction;
+      const y = box.y + box.height / 2;
+      await page.mouse.click(x(.33), y);
+      assert.ok(Number(await needle.inputValue()) > .5 && Number(await needle.inputValue()) < .8);
+      await split.click();
+      await marker.getByRole("status").getByText("3 trechos", {exact: true}).waitFor();
+      await page.mouse.move(x(.33), y);
+      await page.mouse.down();
+      await page.mouse.move(x(.89), y, {steps: 6});
+      await page.mouse.up();
+      assert.ok(Number(await needle.inputValue()) > 1.6 && Number(await needle.inputValue()) < 1.95);
+      await split.click();
+      await marker.getByRole("status").getByText("4 trechos", {exact: true}).waitFor();
+      assert.equal(await page.getByLabel("Qual trecho?", {exact: true}).locator("option").count(), 6);
+      const undoSplit = marker.getByRole("button", {name: "Desfazer última divisão"});
+      await undoSplit.click();
+      await marker.getByRole("status").getByText("3 trechos", {exact: true}).waitFor();
+      await undoSplit.click();
+      await marker.getByRole("status").getByText("2 trechos", {exact: true}).waitFor();
+    }
+    await marker.getByRole("button", {name: "Concluir divisões"}).click();
     await marker.waitFor({state: "detached"});
   };
   await page.getByLabel("Qual trecho?", {exact: true}).waitFor();
   const splitOptions = page.getByLabel("Qual trecho?", {exact: true}).locator("option");
   assert.equal(await splitOptions.count(), 3);
   await page.setViewportSize({width: 390, height: 844});
-  await divide();
+  await divide(true);
   assert.equal(await splitOptions.count(), 4);
   await page.getByRole("button", {name: "Desfazer última divisão"}).click();
   assert.equal(await splitOptions.count(), 3);
@@ -188,6 +218,25 @@ try {
     .click();
   // Volume: Normal — a música continua mais baixa que a voz.
   await page.getByRole("button", { name: "100%", exact: true }).click();
+  // Muting the second half of the first clip is reversible and survives
+  // changing the overall percentage. Check the controls on a narrow screen.
+  await page.setViewportSize({ width: 320, height: 640 });
+  const audioClip = page.getByLabel("Clipe para silenciar");
+  await audioClip.selectOption({index: 1});
+  const mute = page.getByRole("button", {name: "Silenciar clipe", exact: true});
+  const unmute = page.getByRole("button", {name: "Reativar som do clipe", exact: true});
+  const muteBox = await mute.boundingBox();
+  const selectBox = await audioClip.boundingBox();
+  assert.ok(muteBox.x >= 0 && muteBox.x + muteBox.width <= 320 && muteBox.height >= 44);
+  assert.ok(selectBox.x >= 0 && selectBox.x + selectBox.width <= 320);
+  await mute.click();
+  assert.match(await audioClip.locator("option:checked").innerText(), /Trecho 2.*sem som/);
+  await audioClip.selectOption({index: 0});
+  await mute.waitFor();
+  await audioClip.selectOption({index: 1});
+  await unmute.click();
+  assert.doesNotMatch(await audioClip.locator("option:checked").innerText(), /sem som/);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page
     .getByRole("button", { name: "Ver o vídeo", exact: true })
     .first()
@@ -532,7 +581,14 @@ try {
   // Decode the exported waveform twice to verify the gain is in the
   // actual downloaded file, not only in the review UI.
   await page.keyboard.press("3");
+  await audioClip.selectOption({index: 1});
+  await mute.click();
   await page.getByRole("button", { name: "150%", exact: true }).click();
+  await unmute.waitFor();
+  await page.getByRole("button", {name: "Ver o vídeo", exact: true}).click();
+  const volumeReview = page.getByRole("dialog", {name: "Assistir ao vídeo"});
+  await volumeReview.getByText("Volume do vídeo: 150% do original · 1 clipe sem som").waitFor();
+  await volumeReview.getByRole("button", {name: "Voltar", exact: true}).click();
   await page.keyboard.press("6");
   assert.equal(await effects.getByRole("button", { name: "Suave", exact: true }).getAttribute("aria-pressed"), "true");
   await page.keyboard.press("9");
@@ -572,7 +628,7 @@ try {
   const rms = (samples) => {
     let sum = 0;
     let n = 0;
-    for (const [a, b] of [[.35, 1.65], [2.35, 3.65], [4.35, 5.65]]) {
+    for (const [a, b] of [[.35, 1.2], [2.35, 3.65], [4.35, 5.65]]) {
       for (let i = Math.round(a * 8000) * 4; i < Math.min(samples.length, Math.round(b * 8000) * 4); i += 4) {
         sum += samples.readFloatLE(i) ** 2;
         n++;
@@ -583,6 +639,25 @@ try {
   const ratio = rms(boostedPCM) / rms(pcm);
   assert.ok(ratio > 1.36 && ratio < 1.64, `150% export should measure roughly 1.5× the 100% waveform, got ${ratio}`);
   console.log("150% export waveform ratio:", ratio.toFixed(3));
+  // Tone separation proves the video became silent only in its second
+  // segment (440 Hz), while the separate music (220 Hz) stayed audible.
+  const tone = (samples, hz, start, end) => {
+    let sine = 0, cosine = 0;
+    for (let n = start * 8000; n < end * 8000; n++) {
+      const phase = 2 * Math.PI * hz * n / 8000;
+      const sample = samples.readFloatLE(n * 4);
+      sine += sample * Math.sin(phase);
+      cosine += sample * Math.cos(phase);
+    }
+    return Math.hypot(sine, cosine) * 2 / ((end - start) * 8000);
+  };
+  const mutedVoice = tone(boostedPCM, 440, 1.72, 1.88);
+  const originalVoice = tone(pcm, 440, 1.72, 1.88);
+  assert.ok(originalVoice > .02 && mutedVoice < originalVoice * .08,
+    `muted section should remove the video audio: ${originalVoice} -> ${mutedVoice}`);
+  assert.ok(tone(boostedPCM, 220, 1.72, 1.88) > .02, "separate music remains in the muted clip range");
+  assert.ok(tone(boostedPCM, 440, .7, 1.2) > .02, "adjacent clip retains its video audio");
+  console.log("Selected clip mute, adjacent clip, and separate music verified in exported audio.");
   // Cancellation must not create a false successful download.
   await exportButton.click();
   await page.getByRole("button", { name: "Cancelar exportação" }).click();

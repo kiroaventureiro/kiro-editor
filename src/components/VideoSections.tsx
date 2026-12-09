@@ -11,14 +11,14 @@ export function VideoSections({ clips, selected, onSelect, onMark, onPreview, on
   return <section className="sessions-panel" aria-label="Dividir vídeo">
     <div className="session-body">
       <h2>Dividir vídeo</h2>
-      <p className="panel-tip">Marque onde o vídeo se divide. Depois, confira cada trecho separado, sem apagar nada.</p>
+      <p className="panel-tip">Divida o vídeo em quantos trechos quiser e confira cada um sem apagar nada.</p>
       {selected ? <>
         <label className="timed-field">Qual trecho?
           <select aria-label="Qual trecho?" value={selected.id} onChange={e => onSelect(e.currentTarget.value)}>
             {clips.map((clip, i) => <option key={clip.id} value={clip.id}>{sectionLabel(clip, i)}</option>)}
           </select>
         </label>
-        <button type="button" className="primary" onClick={onMark}>Escolher ponto de divisão</button>
+        <button type="button" className="primary" onClick={onMark}>Marcar divisões</button>
         {onUndo && <button type="button" onClick={onUndo}>Desfazer última divisão</button>}
         <button type="button" onClick={onPreview}>Ver só este trecho</button>
       </> : <p className="panel-tip">Importe um vídeo para começar.</p>}

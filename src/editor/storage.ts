@@ -261,6 +261,8 @@ export function validateProject(value: unknown): KiroProject {
         (c.volume ?? 1) > 1.5
       )
         throw new Error("Ajuste fora dos limites.");
+      if (c.audioMuted !== undefined && typeof c.audioMuted !== "boolean")
+        throw new Error("Ajuste de áudio inválido.");
       for (const key of ["text", "notes", "color"] as const)
         if (c[key] !== undefined && typeof c[key] !== "string")
           throw new Error("Texto inválido.");

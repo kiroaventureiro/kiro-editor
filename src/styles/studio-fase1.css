@@ -1477,6 +1477,28 @@ body {
 
 .manual-cut-scrub { width: 100%; min-height: 24px; margin: 0; accent-color: var(--accent); }
 
+/* One touch playhead, no tracks or clip thumbnails. */
+.division-playhead { position: relative; padding: 0 3px; }
+.division-playhead input {
+  appearance: none; -webkit-appearance: none;
+  display: block; position: relative;
+  width: 100%; height: 44px; margin: 0;
+  background: transparent; cursor: ew-resize; touch-action: pan-y;
+}
+.division-playhead input::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: #8383aa; }
+.division-playhead input::-moz-range-track { height: 3px; border-radius: 3px; background: #8383aa; }
+.division-playhead input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 6px; height: 28px; margin-top: -12.5px;
+  border-radius: 4px; border: 0; background: var(--accent);
+}
+.division-playhead input::-moz-range-thumb {
+  width: 6px; height: 28px; border-radius: 4px; border: 0; background: var(--accent);
+}
+.division-ticks { position: absolute; inset: 7px 6px auto; pointer-events: none; }
+.division-ticks span { position: absolute; width: 3px; height: 30px; background: #d0d0e4; border-radius: 2px; transform: translateX(-50%); }
+.division-playhead + .manual-cut-summary { display: flex; justify-content: space-between; gap: 8px; }
+.review-overlay-actions .section-actions > :only-child { grid-column: 1 / -1; }
+
 .manual-cut .manual-cut-add { border-color: var(--accent); font-weight: 700; }
 .manual-cut-summary { margin: 0; color: var(--muted); font-size: 13px; }
 
