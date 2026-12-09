@@ -82,7 +82,7 @@ test("storage reabre o banco quando a conexão fecha no meio do uso", () => {
 
 test("engine expõe activeVideoClip() — a prévia nativa lê o vídeo ativo", () => {
   assert.match(engineSrc, /activeVideoClip\(\)/);
-  assert.match(engineSrc, /return \{ element: media, fit: c\.fit \}/);
+  assert.match(engineSrc, /return \{ element: media, fit: c\.fit, look: c\.videoLook \}/);
   assert.match(engineSrc, /instanceof HTMLVideoElement/);
 });
 

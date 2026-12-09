@@ -281,6 +281,7 @@ test("volume: cinco ganhos absolutos, música na metade e compatibilidade de pro
 test("sessões v2: a ordem é Corte seco → Velocidade → Volume → Cortes → Legendas → Publicação", () => {
   assert.deepEqual(sessions.SESSION_ORDER, [
     "corte-seco",
+    "dividir",
     "velocidade",
     "volume",
     "legendas",
@@ -579,9 +580,10 @@ test("fluxo v2: importar → Corte seco → pular → Velocidade → Volume → 
     "Não cortar os silêncios",
   );
   await waitFor(
-    () => /Velocidade/.test(visibleStep(scope)),
-    "pular o corte avança para Velocidade",
+    () => /Dividir vídeo/.test(visibleStep(scope)),
+    "pular o corte avança para Dividir vídeo",
   );
+  await clickVisibleButton(scope, /Continuar para Velocidade/, "Continuar para Velocidade");
 
   // Velocidade: 1,25× encurta 22,4 s para 17,9 s (a linha do card mostra).
   await clickVisibleButton(scope, /1,25×/, "1,25×");

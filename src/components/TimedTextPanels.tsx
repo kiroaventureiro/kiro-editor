@@ -59,17 +59,19 @@ export function SpeechPanel({ cues, stale, state, available, onGenerate, onCance
   </section>;
 }
 
-export function TextPanel({ cues, duration, onChange, onPreview }: {
+export function TextPanel({ cues, duration, onChange, onPreview, segment }: {
+  segment?: { clipId: string; start: number; end: number; label: string };
   cues: TimedText[]; duration: number; onChange: (cues: TimedText[]) => void; onPreview: () => void;
 }) {
-  const [text, setText] = useState(""), [start, setStart] = useState("0"),
-    [end, setEnd] = useState("3"), [error, setError] = useState(""), [id, setId] = useState<string | null>(null);
+  const [text, setText] = useState(""), [start, setStart] = useState(String(segment?.start ?? 0)),
+    [end, setEnd] = useState(String(segment?.end ?? Math.min(duration || 3, 3))), [error, setError] = useState(""), [id, setId] = useState<string | null>(null);
   const [style, setStyle] = useState<LetterStyleId | "">("");
-  const clear = () => { setStyle(""); setText(""); setStart("0"); setEnd(String(Math.min(3, Math.max(0, duration)))); setId(null); setError(""); };
+  const clear = () => { setStyle(""); setText(""); setStart(String(segment?.start ?? 0)); setEnd(String(segment?.end ?? Math.min(3, Math.max(0, duration)))); setId(null); setError(""); };
   return <section className="sessions-panel" aria-label="Texto manual">
     <div className="session-body">
       <h2>Texto</h2>
       <p className="panel-tip">Escreva um título, aviso ou chamada no vídeo. Isso não altera as legendas da fala.</p>
+      {segment && <p className="panel-tip">Tempo preenchido para {segment.label}. Você pode ajustar o início e o fim.</p>}
       <label className="timed-field">Texto na tela
         <textarea value={text} maxLength={120} onChange={e => setText(e.target.value)} rows={2} placeholder="Ex.: Episódio novo!" />
       </label>
@@ -93,7 +95,11 @@ export function TextPanel({ cues, duration, onChange, onPreview }: {
         if (cues.some(c => c.id !== id && b > c.start && a < c.end)) {
           setError("Esse intervalo já tem um texto manual. Ajuste o tempo ou edite aquele texto."); return;
         }
-        onChange([...cues.filter(c => c.id !== id), { id: id ?? crypto.randomUUID(), start: a, end: Math.min(b, duration), text: text.trim(), letterStyle: style || undefined, position: cues.find(c => c.id === id)?.position }].sort((x,y) => x.start - y.start));
+        const prior = cues.find(c => c.id === id);
+        const sectionId = segment && Math.abs(a - segment.start) < .001 && Math.abs(b - segment.end) < .001
+          ? segment.clipId : prior?.start === a && prior.end === b ? prior.sectionId : undefined;
+        onChange([...cues.filter(c => c.id !== id), { id: id ?? crypto.randomUUID(), start: a, end: Math.min(b, duration),
+          text: text.trim(), letterStyle: style || undefined, position: prior?.position, sectionId }].sort((x,y) => x.start - y.start));
         clear();
       }}>{id ? "Salvar texto" : "Adicionar texto"}</button>
       {id && <button onClick={clear}>Cancelar edição</button>}

@@ -72,9 +72,10 @@ export default function Preview({
   // enquanto há vídeo ativo. `nativeState` guarda o que o rAF viu por
   // último, para o React só re-renderizar quando o modo muda.
   const lookId = "kiro-sharp-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const videoLook = normalizeVideoLook(project.settings.videoLook);
+  const [nativeLook, setNativeLook] = useState<Clip["videoLook"]>();
+  const videoLook = normalizeVideoLook(nativeLook ?? project.settings.videoLook);
   const nativeHost = useRef<HTMLDivElement>(null);
-  const nativeState = useRef<{ active: boolean; fit?: string }>({
+  const nativeState = useRef<{ active: boolean; fit?: string; look?: Clip["videoLook"] }>({
     active: false,
     fit: undefined,
   });
@@ -194,6 +195,7 @@ export default function Preview({
       if (nativeState.current.active) {
         nativeState.current = { active: false, fit: undefined };
         setNativeActive(false);
+        setNativeLook(undefined);
       }
     };
   }, [resourceKey, retryNonce]);
@@ -234,13 +236,16 @@ export default function Preview({
       }
       if (
         nativeState.current.active !== !!native ||
-        nativeState.current.fit !== (native?.fit ?? undefined)
+        nativeState.current.fit !== (native?.fit ?? undefined) ||
+        nativeState.current.look !== native?.look
       ) {
         nativeState.current = {
           active: !!native,
           fit: native?.fit ?? undefined,
+          look: native?.look,
         };
         setNativeActive(!!native);
+        setNativeLook(native?.look);
       }
       if (state.playing && needsPlaybackGesture() && gesturePlayback.current !== engine.current) {
         state.onPlaying(false);

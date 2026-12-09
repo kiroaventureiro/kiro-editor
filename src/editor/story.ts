@@ -76,6 +76,7 @@ export interface Beat {
   speechStart?: number;
   speechEnd?: number;
   caption?: BeatCaption | null;
+  suppressGeneratedCaption?: boolean;
 }
 
 export interface Scene {
@@ -401,6 +402,7 @@ function trackName(type: TrackType): string {
 /** A legenda nasce da fala do beat (regra do documento: legenda = fala na tela). */
 export function defaultCaptionFor(beat: Beat): BeatCaption | null {
   if (beat.caption) return beat.caption;
+  if (beat.suppressGeneratedCaption) return null;
   if (beat.kind === "fala" && beat.text.trim())
     return { text: beat.text.trim(), styleId: "reel" };
   return null;
@@ -414,10 +416,30 @@ export function applyStoryToProject(
   project: KiroProject,
   story: Story,
 ): KiroProject {
+  const episode = activeEpisode(story);
+  const scoped = episode?.manualText?.filter(cue => cue.sectionId) ?? [];
+  if (scoped.length && episode) {
+    const bounds = new Map<string, { start: number; end: number }>();
+    let cursor = 0;
+    for (const scene of episode.scenes) for (const beat of scene.beats) {
+      if (beat.clip.type !== "video") continue;
+      const start = cursor + (beat.gapBefore ?? 0);
+      const end = start + beat.clip.duration;
+      bounds.set(beat.clip.id, { start, end });
+      cursor = end;
+    }
+    const original = episode.manualText!;
+    const manualText = original.map(cue => {
+      const range = cue.sectionId && bounds.get(cue.sectionId);
+      return range && (range.start !== cue.start || range.end !== cue.end) ? { ...cue, ...range } : cue;
+    });
+    if (manualText.some((cue, index) => cue !== original[index]))
+      story = { ...story, episodes: story.episodes.map(e => e.id === episode.id ? { ...e, manualText } : e) };
+  }
   return {
     ...project,
     story,
-    settings: { ...project.settings, videoLook: activeEpisode(story)?.videoLook },
+    settings: { ...project.settings, videoLook: episode?.videoLook },
     tracks: generateTimeline(story, project),
     updatedAt: new Date().toISOString(),
   };

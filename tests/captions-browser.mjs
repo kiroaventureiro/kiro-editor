@@ -39,6 +39,7 @@ try {
   await page.getByLabel("Importar mídia", { exact: true }).setInputFiles(fixture);
   console.log("At: file");
   const step = page.locator("section.wizard-card:not(.wizard-hidden)");
+  await step.getByRole("button", { name: "Continuar para Dividir vídeo" }).click();
   await step.getByRole("button", { name: "Continuar para Velocidade" }).click();
   console.log("At: speed");
   await step.getByRole("button", { name: "Continuar para Volume" }).click();

@@ -7,6 +7,7 @@ import { checkStory, type Story } from "./story";
 
 export type SessionId =
   | "corte-seco"
+  | "dividir"
   | "velocidade"
   | "volume"
   | "cortes"
@@ -28,6 +29,7 @@ export interface SessionMeta {
 
 export const SESSION_ORDER: SessionId[] = [
   "corte-seco",
+  "dividir",
   "velocidade",
   "volume",
   "legendas",
@@ -41,6 +43,7 @@ export const SESSION_ORDER: SessionId[] = [
 
 export const SESSION_META: Record<SessionId, SessionMeta> = {
   "corte-seco": { id: "corte-seco", label: "Cortar silêncios", shortcut: "1", available: true },
+  dividir: { id: "dividir", label: "Dividir vídeo", shortcut: "", available: true },
   velocidade: { id: "velocidade", label: "Velocidade", shortcut: "2", available: true },
   volume: { id: "volume", label: "Volume", shortcut: "3", available: true },
   cortes: { id: "cortes", label: "Montagem avançada", shortcut: "", available: true },

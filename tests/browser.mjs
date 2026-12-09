@@ -1,6 +1,6 @@
 /**
- * Teste e2e: o assistente tem 11 passos —
- * Importação → Corte seco → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
+ * Teste e2e: o assistente tem 12 passos —
+ * Importação → Corte seco → Dividir vídeo → Velocidade → Volume → Legendas → Modelos → Efeitos → Texto →
  * Posição na tela → Efeitos do vídeo → Exportação. A navegação usa os botões do rodapé de cada card
  * ("Continuar para …") e o atalho 0 para ir à Exportação; a
  * exportação abre pelo botão "Exportar vídeo" do último passo.
@@ -97,7 +97,7 @@ try {
   // fluxo segue sozinho para o passo Corte seco — o rodapé dele é a
   // prova de que a importação automática aconteceu.
   await page
-    .getByRole("button", { name: "Continuar para Velocidade", exact: true })
+    .getByRole("button", { name: "Continuar para Dividir vídeo", exact: true })
     .waitFor();
   // Corte seco: tons constantes não têm silêncio — a análise propõe 0
   // cortes e o teste segue por "Não cortar os silêncios".
@@ -107,6 +107,46 @@ try {
   await page
     .getByRole("button", { name: "Não cortar os silêncios", exact: true })
     .click();
+  const divide = async () => {
+    await page.getByRole("button", {name: "Escolher ponto de divisão"}).click();
+    const marker = page.getByRole("dialog", {name: "Marcar ponto de divisão"});
+    await marker.getByRole("slider", {name: "Ponto de divisão"}).fill("1.5");
+    await marker.getByRole("button", {name: "Dividir aqui"}).click();
+    await marker.waitFor({state: "detached"});
+  };
+  await page.getByLabel("Qual trecho?", {exact: true}).waitFor();
+  const splitOptions = page.getByLabel("Qual trecho?", {exact: true}).locator("option");
+  assert.equal(await splitOptions.count(), 3);
+  await page.setViewportSize({width: 390, height: 844});
+  await divide();
+  assert.equal(await splitOptions.count(), 4);
+  await page.getByRole("button", {name: "Desfazer última divisão"}).click();
+  assert.equal(await splitOptions.count(), 3);
+  await divide();
+  await page.getByRole("button", {name: "Frase neste trecho"}).click();
+  assert.equal(await page.getByLabel("Início (s)").inputValue(), "1.5");
+  assert.ok(Math.abs(Number(await page.getByLabel("Fim (s)").inputValue()) - 2) < .03);
+  await page.getByLabel("Texto na tela").fill("Trecho especial");
+  await page.getByRole("button", {name: "Adicionar texto"}).click();
+  await page.keyboard.press("1");
+  await page.getByRole("button", {name: "Continuar para Dividir vídeo"}).click();
+  await page.getByRole("button", {name: "Visual deste trecho"}).click();
+  assert.match(await page.getByLabel("Aplicar efeitos em").locator("option:checked").innerText(), /Trecho 2/);
+  await page.getByRole("button", {name: "Preto e branco"}).click();
+  await page.getByRole("button", {name: "Ver ajustes no vídeo"}).click();
+  const scopedReview = page.getByRole("dialog", {name: "Assistir ao vídeo"});
+  await scopedReview.locator(".preview-manual-text").getByText("Trecho especial").waitFor();
+  const scopedVideo = scopedReview.getByTestId("preview-video");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.review-overlay [data-testid="preview-video"]')).filter.includes("saturate(0)"));
+  await scopedReview.getByLabel("Posição em segundos").fill("0.7");
+  await scopedReview.getByLabel("Posição em segundos").press("Enter");
+  await scopedReview.locator(".preview-manual-text").waitFor({state: "detached"});
+  assert.equal(await scopedVideo.evaluate(el => getComputedStyle(el).filter), "none");
+  await scopedReview.getByRole("button", {name: "Voltar", exact: true}).click();
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.keyboard.press("1");
+  await page.getByRole("button", {name: "Continuar para Dividir vídeo"}).click();
+  await page.getByRole("button", {name: "Continuar para Velocidade"}).click();
   await page
     .getByRole("button", { name: "Continuar para Volume", exact: true })
     .waitFor();
@@ -286,6 +326,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "Continuar para Texto", exact: true }).click();
   await page.getByLabel("Texto na tela").fill("Título manual");
+  await page.getByLabel("Início (s)").fill("0");
+  await page.getByLabel("Fim (s)").fill("1.4");
   await page.getByLabel("Letra do texto").selectOption("editorial");
   await page.getByRole("button", { name: "Adicionar texto" }).click();
   await page.getByRole("button", { name: "Ver o vídeo com texto" }).click();
@@ -310,7 +352,7 @@ try {
   assert.equal(await manualOverlay.evaluate(e => e.style.top), "50%");
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
   await page.getByRole("button", { name: "Voltar para Texto" }).click();
-  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await page.getByRole("listitem").filter({hasText: "Título manual"}).getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByLabel("Texto na tela").fill("Título revisado");
   await page.getByRole("button", { name: "Salvar texto" }).click();
   await page.getByRole("button", { name: "Continuar para Posição na tela" }).click();
@@ -395,6 +437,11 @@ try {
       `Export color at ${time}: ${[...rgb]}`,
     );
   }
+  const scopedGray = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", "1.75", "-i", file, "-vf", "crop=60:60:200:570,scale=1:1",
+    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+  ]);
+  assert.ok(Math.max(...scopedGray) - Math.min(...scopedGray) < 10 && scopedGray[0] > 20);
   const countInk = (at, isInk, y = 200) => {
     const captionPixels = execFileSync("ffmpeg", [
     "-v", "error", "-ss", String(at), "-i", file, "-vf", `crop=720:112:0:${y}`,
@@ -409,6 +456,9 @@ try {
   const cyan = (r, g, b) => r < 155 && g > 170 && b > 175;
   const lilac = (r, g, b) => r > 150 && b > 200 && b > r + 23 && b > g + 35;
   const middle = countInk(1, cyan);
+  const white = (r,g,b) => r > 220 && g > 220 && b > 220;
+  assert.ok(countInk(1.75, white, 200) > 40 && countInk(2.4, white, 200) < 10,
+    "the added phrase is exported only during its selected segment");
   assert.ok(countInk(1, cyan, 985) < middle / 10, "caption no longer appears at the bottom");
   assert.ok(countInk(1, (r,g,b) => r > 220 && g > 205 && b > 185, 584) > 40, "manual title renders in the middle");
   const paletteCounts = [countInk(.79, pink), middle, countInk(1.29, lilac)];
@@ -514,7 +564,7 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  for (let k = 0; k < 10; k++) await page.keyboard.press("Escape");
+  for (let k = 0; k < 11; k++) await page.keyboard.press("Escape");
   await page.getByText("Importar vídeo", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/mobile.png` });
   assert(
@@ -544,6 +594,7 @@ try {
           "independent caption and title positions in mobile preview and export, timeline absent",
           "persistent media after reload",
           "single-click 720p video export",
+          "split and undo without losing duration, scoped phrase and grayscale export",
           "grayscale video, with original caption colors and sound",
           "all scenes in export",
           "audible mixed audio",

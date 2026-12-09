@@ -222,6 +222,7 @@ test("SRT: a legenda anexa ao beat que ela cobre no tempo e vira fala", () => {
 test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Cortes, Legendas e Publicação são passos de verdade", () => {
   for (const id of [
     "corte-seco",
+    "dividir",
     "velocidade",
     "volume",
     "legendas",
@@ -236,6 +237,7 @@ test("Sessões v2: nenhuma automática — Corte seco, Velocidade, Volume, Corte
   }
   assert.deepEqual(sessions.SESSION_ORDER, [
     "corte-seco",
+    "dividir",
     "velocidade",
     "volume",
     "legendas",

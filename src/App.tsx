@@ -8,7 +8,7 @@
  * mínima — só o logo, uma linha curta e UM botão para começar a edição;
  * os projetos existentes ficam num link discreto.
  *
- * Importação → Cortar silêncios → Velocidade → Volume → Legendas automáticas
+ * Importação → Cortar silêncios → Dividir vídeo → Velocidade → Volume → Legendas automáticas
  * → Modelos → Efeitos → Texto → Posição na tela → Efeitos do vídeo → Exportação.
  * O vídeo importado já entra na montagem. Os cortes sugeridos são
  * apresentados em tela cheia para ouvir e aprovar antes de salvar.
@@ -37,6 +37,8 @@ import {
 } from "react";
 import MediaLibrary from "./components/MediaLibrary";
 import Preview from "./components/Preview";
+import { VideoSections, sectionLabel, sectionTime } from "./components/VideoSections";
+import { canDivideVideo, divideVideo } from "./editor/videoSections";
 import { VideoLooks } from "./components/VideoLooks";
 import { OverlayPositions } from "./components/OverlayPositions";
 import SessionsPanel, {
@@ -137,6 +139,7 @@ const cutTime = (seconds: number) => `${seconds.toFixed(2).replace(".", ",")} s`
 const WIZARD_STEPS = [
   { id: "importacao", label: "Importação" },
   { id: "corte-seco", label: "Cortar silêncios" },
+  { id: "dividir", label: "Dividir vídeo" },
   { id: "velocidade", label: "Velocidade" },
   { id: "volume", label: "Volume" },
   { id: "legendas", label: "Legendas automáticas" },
@@ -196,13 +199,18 @@ export default function App() {
     [review, setReview] = useState<
       | null
       | {
-          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas";
+          kind: "corte-seco" | "velocidade" | "volume" | "cortes" | "legendas" | "dividir";
+          sectionId?: string;
           draftStory: Story | null;
           sourceStory?: Story;
           actualCut?: { seconds: number; count: number };
           manual?: boolean;
         }
     >(null);
+  const [sectionId, setSectionId] = useState("");
+  const [textSectionId, setTextSectionId] = useState("");
+  const [visualSectionId, setVisualSectionId] = useState("");
+  const lastDivision = useRef<KiroProject | null>(null);
   const captionJob = useRef<AbortController | null>(null);
   const [speechState, setSpeechState] = useState<SpeechState | null>(null);
   const abort = useRef<AbortController | null>(null),
@@ -621,7 +629,7 @@ export default function App() {
     setSpeechState(null);
   };
   const goStep = (n: number) => {
-    if (n !== 4 && captionJob.current) cancelSpeech();
+    if (WIZARD_STEPS[n]?.id !== "legendas" && captionJob.current) cancelSpeech();
     setScreen("wizard");
     setStep(Math.max(0, Math.min(WIZARD_STEPS.length - 1, n)));
   };
@@ -688,7 +696,7 @@ export default function App() {
       } else if (/^[0-9]$/.test(e.key)) {
         // 1–9 percorrem os cards de edição; 0 abre Exportação.
         e.preventDefault();
-        goStep(e.key === "0" ? WIZARD_STEPS.length - 1 : Number(e.key));
+        goStep(e.key === "0" ? WIZARD_STEPS.length - 1 : Number(e.key) + (e.key === "1" ? 0 : 1));
       } else if (e.key === "Enter" && !target.closest("button")) {
         // Enter avança um passo no assistente (nunca com a revisão aberta).
         if (screen === "wizard" && !review) {
@@ -894,6 +902,7 @@ export default function App() {
     }
   };
   const switchProject = async (p: KiroProject) => {
+    setSectionId(""); setTextSectionId(""); setVisualSectionId("");
     cancelSpeech();
     await enqueueSave(current.current);
     setPlaying(false);
@@ -921,7 +930,7 @@ export default function App() {
           : v4 !== null ? oldV4 === 7 ? 10 : oldV4 >= 6 ? oldV4 + 1 : oldV4
             : v3 !== null ? oldV3 === 6 ? 10 : oldV3 >= 5 ? oldV3 + 2 : oldV3
               : previous === 5 ? 4 : previous === 6 ? 10 : previous;
-        if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = n;
+        if (Number.isInteger(n) && n >= 0 && n < WIZARD_STEPS.length) destination = saved === null && n >= 2 ? n + 1 : n;
       } catch { /* The safe fallback starts with Corte seco. */ }
     }
     setScreen("wizard");
@@ -929,6 +938,7 @@ export default function App() {
   };
   /** Landing → "Importar vídeo": cria um episódio novo e abre a Importação. */
   const newEpisode = () => {
+    setSectionId(""); setTextSectionId(""); setVisualSectionId("");
     const s = current.current.story ?? migrateLegacyProject(current.current);
     const ep = createEpisode(`Episódio ${s.episodes.length + 1}`);
     ep.scenes[0].episodeId = ep.id;
@@ -1394,6 +1404,26 @@ export default function App() {
     const clip = textId ? project.tracks.flatMap(t => t.clips).find(c => c.id === `manual-overlay-${textId}`) : firstCaption;
     if (clip) openReview("legendas", clip.start + Math.min(.25, clip.duration / 2));
   };
+  const sections = useMemo(() => project.tracks.filter(t => t.type === "video")
+    .flatMap(t => t.clips).filter(c => c.type === "video" && c.assetId)
+    .sort((a,b) => a.start - b.start), [project.tracks]);
+  const selectedSection = sections.find(c => c.id === sectionId) ?? sections[0];
+  const textSection = sections.find(c => c.id === textSectionId);
+  const visualSection = sections.find(c => c.id === visualSectionId);
+  const splitSection = review?.kind === "dividir" ? sections.find(c => c.id === review.sectionId) : undefined;
+  const splitAt = frameTime(time, project.settings.fps);
+  const applyDivision = () => {
+    const source = current.current;
+    if (!source.story || !splitSection) return;
+    const result = divideVideo(source.story, splitSection.id, splitAt);
+    if (!result.secondId) return;
+    lastDivision.current = source;
+    edit(p => applyStoryToProject(p, result.story));
+    setSectionId(result.secondId);
+    setReview(null);
+    setPlaying(false);
+    setNotice("Vídeo dividido em dois trechos. Nada foi removido.");
+  };
   const panelProps = {
     onUpdateBeat: updateBeat,
     onUpdateScene: updateScene,
@@ -1425,11 +1455,11 @@ export default function App() {
     onTransitionModeChange: changeTransitionMode,
     onReviewVideo: () => {
       if (step === 1) openDryCutReview();
-      else if (step === 2) openReview("velocidade");
-      else if (step === 3) openReview("volume");
-      else if (step === 4) openReview("legendas");
+      else if (step === 3) openReview("velocidade");
+      else if (step === 4) openReview("volume");
       else if (step === 5) openReview("legendas");
-      else if (step === 6) previewCaptionEffect();
+      else if (step === 6) openReview("legendas");
+      else if (step === 7) previewCaptionEffect();
     },
   };
   const stepFooter = (i: number) => (
@@ -1497,26 +1527,39 @@ export default function App() {
         </>
       );
     // Velocidade: 5 presets de um toque; a legenda acompanha sozinha.
-    if (i === 2)
+    if (i === 2) return <>
+      <VideoSections clips={sections} selected={selectedSection} onSelect={setSectionId}
+        onMark={() => {
+          if (!selectedSection) return;
+          setTime(selectedSection.start + selectedSection.duration / 2);
+          setPlaying(false);
+          setReview({ kind: "dividir", sectionId: selectedSection.id, draftStory: null });
+        }}
+        onText={() => { if (selectedSection) { setTextSectionId(selectedSection.id); goStep(8); } }}
+        onVisual={() => { if (selectedSection) { setVisualSectionId(selectedSection.id); goStep(10); } }}
+        onUndo={lastDivision.current && history.past.at(-1) === lastDivision.current ? () => historyStep("undo") : undefined} />
+      {stepFooter(2)}
+    </>;
+    if (i === 3)
       return (
         <>
           {story && (
             <SessionsPanel story={story} session="velocidade" {...panelProps} />
           )}
-          {stepFooter(2)}
+          {stepFooter(3)}
         </>
       );
     // Volume: cinco porcentagens com 100% no centro.
-    if (i === 3)
+    if (i === 4)
       return (
         <>
           {story && (
             <SessionsPanel story={story} session="volume" {...panelProps} />
           )}
-          {stepFooter(3)}
+          {stepFooter(4)}
         </>
       );
-    if (i === 4)
+    if (i === 5)
       return (
         <>
           {episode && <SpeechPanel key={episode.id} cues={episode.speechCaptions?.cues ?? []}
@@ -1526,33 +1569,35 @@ export default function App() {
             onChange={cues => episode.speechCaptions && updateEpisodeFields({ speechCaptions: { ...episode.speechCaptions, cues } })}
             onPreview={() => openReview("legendas")} onImport={file => void importCaptions(file)}
           />}
-          {stepFooter(4)}
+          {stepFooter(5)}
         </>
       );
-    if (i === 5) {
+    if (i === 6) {
       return <>
         {episode && <CaptionModels selected={episode.captionLetterStyle} hasCaptions={!!firstCaption}
           onSelect={captionLetterStyle => updateEpisodeFields({ captionLetterStyle })}
           onPreview={() => firstCaption && openReview("legendas", firstCaption.start + Math.min(.1, firstCaption.duration / 2))} />}
-        {stepFooter(5)}
+        {stepFooter(6)}
       </>;
     }
-    if (i === 6) return <>
+    if (i === 7) return <>
       {episode && <CaptionEffects selected={episode.captionEffect} hasCaptions={!!firstCaption}
         onSelect={captionEffect => updateEpisodeFields({ captionEffect })} onPreview={previewCaptionEffect} />}
-      {stepFooter(6)}
+      {stepFooter(7)}
     </>;
-    if (i === 7)
+    if (i === 8)
       return (
         <>
-          {episode && <TextPanel key={episode.id} cues={episode.manualText ?? []}
+          {episode && <TextPanel key={episode.id + ":" + (textSection?.id ?? "")} cues={episode.manualText ?? []}
+            segment={textSection ? { clipId: textSection.id, start: textSection.start, end: textSection.start + textSection.duration,
+              label: `o trecho ${sections.indexOf(textSection) + 1}` } : undefined}
             duration={videoDuration(project)}
             onChange={manualText => updateEpisodeFields({ manualText })}
             onPreview={() => reviewPosition(episode.manualText?.[0]?.id)} />}
-          {stepFooter(7)}
+          {stepFooter(8)}
         </>
       );
-    if (i === 8) return <>
+    if (i === 9) return <>
       {episode && <OverlayPositions key={episode.id} captions={!!firstCaption}
         texts={episode.manualText ?? []} captionPosition={episode.captionPosition}
         onCaptionChange={captionPosition => updateEpisodeFields({ captionPosition })}
@@ -1560,13 +1605,33 @@ export default function App() {
           manualText: episode.manualText?.map(c => c.id === id ? { ...c, position } : c),
         })}
         onPreview={reviewPosition} />}
-      {stepFooter(8)}
-    </>;
-    if (i === 9) return <>
-      <VideoLooks look={episode?.videoLook}
-        onChange={videoLook => updateEpisodeFields({ videoLook })}
-        onPreview={() => openReview("legendas")} canPreview={videoDuration(project) > 0} />
       {stepFooter(9)}
+    </>;
+    if (i === 10) return <>
+      <VideoLooks look={visualSection?.videoLook ?? episode?.videoLook}
+        onChange={videoLook => visualSection
+          ? editStory(s => updateBeatClip(s, visualSection.id, { videoLook }))
+          : updateEpisodeFields({ videoLook })}
+        onPreview={() => openReview("legendas", visualSection ? visualSection.start + Math.min(.1, visualSection.duration / 2) : 0)}
+        canPreview={videoDuration(project) > 0}>
+        {sections.length > 1 && <label className="timed-field">Aplicar efeitos em
+          <select aria-label="Aplicar efeitos em" value={visualSection?.id ?? ""} onChange={e => setVisualSectionId(e.currentTarget.value)}>
+            <option value="">Vídeo inteiro</option>
+            {sections.map((clip, i) => <option key={clip.id} value={clip.id}>{sectionLabel(clip, i)}</option>)}
+          </select>
+        </label>}
+        {visualSection && <>
+          {visualSection.videoLook && <button type="button" onClick={() => editStory(s =>
+            updateBeatClip(s, visualSection.id, { videoLook: undefined }))}>Usar visual do vídeo inteiro</button>}
+          <div className="section-actions" role="group" aria-label="Enquadramento do trecho">
+            <button type="button" aria-pressed={visualSection.fit !== "preencher"} onClick={() => editStory(s =>
+              updateBeatClip(s, visualSection.id, { fit: "conter" }))}>Mostrar imagem inteira</button>
+            <button type="button" aria-pressed={visualSection.fit === "preencher"} onClick={() => editStory(s =>
+              updateBeatClip(s, visualSection.id, { fit: "preencher" }))}>Preencher a tela</button>
+          </div>
+        </>}
+      </VideoLooks>
+      {stepFooter(10)}
     </>;
     return <>
       {showPreview && (
@@ -1575,12 +1640,12 @@ export default function App() {
         </div>
       )}
       {!format && <p className="panel-tip">Este navegador não consegue exportar o vídeo.</p>}
-      {stepFooter(10)}
+      {stepFooter(11)}
     </>;
   };
   const stepWidthClass = (i: number) => {
-    if (i === 10) return "wizard-card-xwide";
-    if (i === 4) return "wizard-card-wide";
+    if (i === 11) return "wizard-card-xwide";
+    if (i === 5) return "wizard-card-wide";
     return "";
   };
 
@@ -1639,7 +1704,7 @@ export default function App() {
             className="review-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label={review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
+            aria-label={splitSection ? "Marcar ponto de divisão" : review ? "Assistir ao vídeo" : "Marcar trechos de silêncio"}
           >
             <div className="review-card">
               <div className="review-overlay-video">
@@ -1652,7 +1717,18 @@ export default function App() {
                   }
                 />
               </div>
-              {review ? <div className="review-overlay-actions">
+              {splitSection ? <div className="review-overlay-actions manual-cut">
+                <p className="panel-tip">Escolha o ponto. A imagem e o áudio ficam nos dois lados da divisão.</p>
+                <input className="manual-cut-scrub" type="range" aria-label="Ponto de divisão"
+                  min={splitSection.start} max={splitSection.start + splitSection.duration} step="any"
+                  value={clamp(time, splitSection.start, splitSection.start + splitSection.duration)}
+                  onChange={e => { setPlaying(false); setTime(e.currentTarget.valueAsNumber); }} />
+                <p className="manual-cut-summary">Dividir em {sectionTime(splitAt)}</p>
+                <button type="button" className="primary" onClick={applyDivision}
+                  disabled={!canDivideVideo(splitSection, splitAt)}>Dividir aqui</button>
+                <button type="button" className="review-secondary"
+                  onClick={() => { setPlaying(false); setReview(null); }}>Voltar</button>
+              </div> : review ? <div className="review-overlay-actions">
                 {review.kind === "corte-seco" && review.actualCut && (
                   <p className="review-volume">
                     Prévia: {review.actualCut.count} {review.actualCut.count === 1 ? "trecho removido" : "trechos removidos"} · {cutTime(review.actualCut.seconds)} a menos. Nada foi salvo ainda.

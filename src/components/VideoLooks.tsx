@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DEFAULT_VIDEO_LOOK, LOOK_CONTROLS, normalizeVideoLook, type VideoLook } from "../editor/videoLooks";
 
 const PRESETS: { label: string; patch: Partial<VideoLook> }[] = [
@@ -6,17 +7,19 @@ const PRESETS: { label: string; patch: Partial<VideoLook> }[] = [
   { label: "Cores vivas", patch: { saturation: 135, contrast: 110 } },
 ];
 
-export function VideoLooks({ look, onChange, onPreview, canPreview }: {
+export function VideoLooks({ look, onChange, onPreview, canPreview, children }: {
   look?: VideoLook;
   onChange: (look: VideoLook) => void;
   onPreview: () => void;
   canPreview: boolean;
+  children?: ReactNode;
 }) {
   const current = normalizeVideoLook(look);
   return <section className="sessions-panel video-looks" aria-label="Efeitos do vídeo">
     <div className="session-body">
       <h2>Efeitos do vídeo</h2>
       <p className="panel-tip">Ajuste a imagem do vídeo. As legendas e os textos não mudam.</p>
+      {children}
       <div className="look-presets" role="group" aria-label="Estilos do vídeo">
         {PRESETS.map(({ label, patch }) => {
           const value = { ...DEFAULT_VIDEO_LOOK, ...patch };

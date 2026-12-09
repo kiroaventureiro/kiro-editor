@@ -283,13 +283,14 @@ export class Composition {
   activeVideoClip(): {
     element: HTMLVideoElement;
     fit?: Clip["fit"];
+    look?: Clip["videoLook"];
   } | null {
     for (const track of this.project.tracks)
       for (const c of track.clips) {
         if (c.type !== "video" || !activeAt(c, this.targetTime)) continue;
         const media = this.resources.get(c.id);
         if (!(media instanceof HTMLVideoElement)) continue;
-        return { element: media, fit: c.fit };
+        return { element: media, fit: c.fit, look: c.videoLook };
       }
     return null;
   }
@@ -476,7 +477,7 @@ export class Composition {
                 c.fit === "preencher"
                   ? Math.max(w / sw, h / sh)
                   : Math.min(w / sw, h / sh);
-              const look = normalizeVideoLook(this.project.settings.videoLook);
+              const look = normalizeVideoLook(c.videoLook ?? this.project.settings.videoLook);
               const picture = source instanceof HTMLVideoElement && c.type === "video" && source.readyState >= 2 && !isOriginalLook(look)
                 ? (this.lookRenderer ??= new VideoLookRenderer()).filter(source, look, sw * fit, sh * fit)
                 : source;

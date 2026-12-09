@@ -4,7 +4,7 @@ import { overlayY, type OverlayPosition } from "./overlayPosition";
 import type { Episode } from "./story";
 import { DEFAULT_LETTER_STYLE, type LetterStyleId } from "./letterStyles";
 
-export interface TimedText { id: string; start: number; end: number; text: string; letterStyle?: LetterStyleId; position?: OverlayPosition }
+export interface TimedText { id: string; start: number; end: number; text: string; letterStyle?: LetterStyleId; position?: OverlayPosition; sectionId?: string }
 export interface SpeechCaptions { basis: string; cues: TimedText[]; kind: "auto" | "srt" }
 
 export function videoDuration(project: KiroProject): number {
