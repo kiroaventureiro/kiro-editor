@@ -42,3 +42,22 @@ test("frase vinculada acompanha a duração e a posição do trecho", () => {
   assert.equal(rendered.start, 2);
   assert.equal(rendered.duration, 2);
 });
+
+test("dividir um trecho com foto e vídeo mantém a camada única e todo o tempo coberto", () => {
+  const clips = [1, 2].map(i => ({ id: `v${i}`, type: "video", name: "vídeo", start: 0, duration: 4 }));
+  const beats = clips.map((clip, i) => ({ id: `b${i}`, sceneId: "s", kind: "fala", text: "", required: false, hook: false, clip }));
+  const shared = { sectionId: "v2", name: "Inserção", x: 0, y: 0, scale: .5 };
+  const ep = { id: "e", scenes: [{ id: "s", beats }], mediaLayers: [
+    { ...shared, id: "photo", assetId: "photo-file", kind: "image" },
+    { ...shared, id: "moving", assetId: "moving-file", kind: "video", mediaDuration: 3.5 },
+    { ...shared, id: "other", assetId: "other-file", kind: "image", sectionId: "v1" },
+  ] };
+  const story = { version: 1, activeEpisodeId: "e", episodes: [ep], cutLog: [] };
+  const first = divideVideo(story, "v2", 6);
+  const second = divideVideo(first.story, first.secondId, 7);
+  const third = divideVideo(second.story, "v2", 4.5);
+  const output = s => applyStoryToProject({tracks: [], settings: {}}, s).tracks.find(t => t.type === "overlay").clips;
+  assert.deepEqual(output(third.story), output(story), "continuous source times and order survive every split");
+  assert.equal(third.story.episodes[0].mediaLayers[0].continuedSectionIds.length, 3);
+  assert.equal(third.story.episodes[0].mediaLayers[2].continuedSectionIds, undefined);
+});

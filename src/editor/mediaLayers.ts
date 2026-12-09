@@ -6,6 +6,8 @@ export interface MediaLayer {
   name: string;
   kind: "video" | "image";
   sectionId?: string;
+  /** More sections created by splitting the initially selected section. */
+  continuedSectionIds?: string[];
   mediaDuration?: number;
   x: number;
   y: number;
@@ -18,6 +20,9 @@ export function isMediaLayer(input: unknown): input is MediaLayer {
   const layer = input as Partial<MediaLayer>;
   return typeof layer.id === "string" && typeof layer.assetId === "string" && typeof layer.name === "string"
     && (layer.sectionId === undefined || typeof layer.sectionId === "string")
+    && (layer.continuedSectionIds === undefined ||
+      (typeof layer.sectionId === "string" && Array.isArray(layer.continuedSectionIds)
+        && layer.continuedSectionIds.every(id => typeof id === "string")))
     && (layer.kind === "image" || (layer.kind === "video" && typeof layer.mediaDuration === "number"
       && Number.isFinite(layer.mediaDuration) && layer.mediaDuration > 0))
     && typeof layer.x === "number" && Number.isFinite(layer.x) && Math.abs(layer.x) <= 100
@@ -29,10 +34,20 @@ export function isMediaLayer(input: unknown): input is MediaLayer {
 /** Resolve against the current split boundaries rather than obsolete absolute time. */
 export function mediaLayerClip(layer: MediaLayer, sections: Clip[], videoEnd: number): Clip | undefined {
   if (!isMediaLayer(layer)) return;
-  const scope = layer.sectionId ? sections.find(clip => clip.id === layer.sectionId) : undefined;
-  if (layer.sectionId && !scope) return;
-  const start = scope?.start ?? 0;
-  const duration = Math.min(scope?.duration ?? videoEnd, layer.kind === "video" ? (layer.mediaDuration ?? 0) : Infinity);
+  const scope = layer.sectionId ? new Set([layer.sectionId, ...(layer.continuedSectionIds ?? [])]) : undefined;
+  let start = 0, end = videoEnd;
+  if (scope) {
+    start = Infinity;
+    end = 0;
+    for (const section of sections) {
+      if (!scope.has(section.id)) continue;
+      start = Math.min(start, section.start);
+      end = Math.max(end, section.start + section.duration);
+    }
+    if (start === Infinity) return;
+  }
+  // One continuous clip: an inserted video must not restart at the new marker.
+  const duration = Math.min(end - start, layer.kind === "video" ? (layer.mediaDuration ?? 0) : Infinity);
   if (duration <= 0) return;
   return {
     id: layer.id, assetId: layer.assetId, name: layer.name, type: "overlay", start, duration,

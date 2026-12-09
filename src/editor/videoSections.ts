@@ -39,7 +39,11 @@ export function divideVideo(story: Story, clipId: string, at: number): { story: 
     gapBefore: 0, hook: false, required: false };
   const beats = [...scene.beats.slice(0, index), first, second, ...scene.beats.slice(index + 1)];
   const manualText = episode.manualText?.map(c => c.sectionId === clipId ? { ...c, sectionId: undefined } : c);
-  let nextEpisode = { ...episode, manualText, scenes: episode.scenes.map(s => s.id === scene.id ? { ...s, beats } : s) };
+  const mediaLayers = episode.mediaLayers?.map(layer =>
+    layer.sectionId === clipId || layer.continuedSectionIds?.includes(clipId)
+      ? { ...layer, continuedSectionIds: [...(layer.continuedSectionIds ?? []), right.id] }
+      : layer);
+  let nextEpisode = { ...episode, manualText, mediaLayers, scenes: episode.scenes.map(s => s.id === scene.id ? { ...s, beats } : s) };
   // A division does not move or remove any speech. Keep existing, corrected subtitles.
   if (episode.speechCaptions?.basis === captionBasis(episode)) {
     nextEpisode = { ...nextEpisode, speechCaptions: { ...episode.speechCaptions, basis: captionBasis(nextEpisode) } };
