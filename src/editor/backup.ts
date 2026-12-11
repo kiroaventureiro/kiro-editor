@@ -2,6 +2,7 @@ import { cleanProject, getMediaBlob, hydrate, saveProjectWithMedia, validateProj
 import type { Clip, KiroProject } from "./types";
 import { isAudioLayer } from "./audioMix";
 import { isMediaLayer } from "./mediaLayers";
+import { captionBasis } from "./timedText";
 
 const MAGIC = new TextEncoder().encode("KIROPRJ1");
 const PREFIX_BYTES = MAGIC.length + 4;
@@ -54,23 +55,31 @@ function copyProjectWithNewAssetIds(project: KiroProject, ids: Map<string, strin
     tracks: project.tracks.map((t) => ({ ...t, clips: t.clips.map(clip) })),
     story: story ? {
       ...story,
-      episodes: story.episodes.map((ep) => ({
-        ...ep, audioLayers: ep.audioLayers?.map(layer => {
-          if (!isAudioLayer(layer)) throw new Error("A cópia tem um áudio inválido.");
-          const assetId = ids.get(layer.assetId);
-          if (!assetId) throw new Error("A edição aponta para um áudio ausente.");
-          return { ...layer, assetId };
-        }),
-        mediaLayers: ep.mediaLayers?.map(layer => {
-          if (!isMediaLayer(layer)) throw new Error("A cópia tem uma camada inválida.");
-          const assetId = ids.get(layer.assetId);
-          if (!assetId) throw new Error("A edição aponta para uma camada ausente.");
-          return { ...layer, assetId };
-        }),
-        scenes: ep.scenes.map((sc) => ({
-          ...sc, beats: sc.beats.map((b) => ({ ...b, clip: clip(b.clip) })),
-        })),
-      })),
+      episodes: story.episodes.map(ep => {
+        const copied = {
+          ...ep, audioLayers: ep.audioLayers?.map(layer => {
+            if (!isAudioLayer(layer)) throw new Error("A cópia tem um áudio inválido.");
+            const assetId = ids.get(layer.assetId);
+            if (!assetId) throw new Error("A edição aponta para um áudio ausente.");
+            return { ...layer, assetId };
+          }),
+          mediaLayers: ep.mediaLayers?.map(layer => {
+            if (!isMediaLayer(layer)) throw new Error("A cópia tem uma camada inválida.");
+            const assetId = ids.get(layer.assetId);
+            if (!assetId) throw new Error("A edição aponta para uma camada ausente.");
+            return { ...layer, assetId };
+          }),
+          scenes: ep.scenes.map((sc) => ({
+            ...sc, beats: sc.beats.map((b) => ({ ...b, clip: clip(b.clip) })),
+          })),
+        };
+        // Asset IDs change on import, but timing and handmade corrections do not.
+        // Do not make previously stale captions look synchronized.
+        const captions = ep.speechCaptions;
+        if (captions && captions.basis === captionBasis(ep))
+          copied.speechCaptions = { ...captions, basis: captionBasis(copied) };
+        return copied;
+      }),
       cutLog: story.cutLog.map((c) => ({ ...c, beat: { ...c.beat, clip: clip(c.beat.clip) } })),
     } : undefined,
   };
